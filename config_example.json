@@ -1,0 +1,18 @@
+{
+  "odbc_driver": "ODBC Driver 18 for SQL Server",
+  "trust_server_certificate": true,
+  "log_folder": "%USERPROFILE%\\Documents\\MessiLogs",
+  "last_script_folder": "C:\\",
+  "query_timeout_sec": 0,
+  "grid_row_limit": 100,
+  "environments": [
+    {"name": "DEV",  "server": "dev-sql01",  "database": "AppDb", "confirm": false},
+    {"name": "QA",   "server": "qa-sql01",   "database": "AppDb", "confirm": false},
+    {"name": "PROD", "server": "prod-sql01", "database": "AppDb", "confirm": true}
+  ],
+  "sets": {
+    "QA-all":   ["DEV", "QA"],
+    "PROD-all": ["DEV", "QA", "PROD"]
+  },
+  "last_selected": ["DEV", "QA"]
+}

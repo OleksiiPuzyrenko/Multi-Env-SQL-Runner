@@ -1,0 +1,9 @@
+[Desktop Entry]
+# Copy to ~/.local/share/applications/ and replace /path/to with the folder that holds Multi-Env-SQL-Runner.
+Type=Application
+Name=Messi
+Comment=Multi-Env SQL Runner
+Exec=/path/to/Multi-Env-SQL-Runner/run.sh
+Icon=/path/to/Multi-Env-SQL-Runner/multi_env_sql_runner.png
+Terminal=false
+Categories=Development;Database;

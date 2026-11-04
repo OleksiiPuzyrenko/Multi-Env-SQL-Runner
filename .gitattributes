@@ -1,0 +1,4 @@
+# Shell launchers must keep Unix line ends, even in a Windows checkout.
+*.sh text eol=lf
+*.command text eol=lf
+*.desktop text eol=lf

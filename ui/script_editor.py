@@ -1,0 +1,191 @@
+"""Editable script window: line numbers, New / Open / Save / Save as, unsaved-changes tracking."""
+from __future__ import annotations
+
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+from typing import Callable
+
+from script_doc import ScriptDoc, ScriptReadError
+from ui.dialogs import ask_save_changes
+from ui.fonts import mono
+from ui.highlight import Highlighter
+
+SQL_FILETYPES = [("SQL scripts", "*.sql"), ("All files", "*.*")]
+
+
+class ScriptEditor(ttk.Frame):
+    def __init__(
+        self,
+        master,
+        initial_folder: str = "",
+        on_folder_change: Callable[[str], None] | None = None,
+        on_change: Callable[[], None] | None = None,
+        engine: str = "mssql",
+    ):
+        super().__init__(master)
+        self.doc = ScriptDoc()
+        self._folder = initial_folder
+        self._on_folder_change = on_folder_change or (lambda folder: None)
+        self._on_change = on_change or (lambda: None)
+        self.context = ""  # e.g. the engine tab, named in the unsaved-changes prompt
+
+        bar = ttk.Frame(self)
+        bar.pack(fill="x")
+        self._buttons: list[ttk.Button] = []
+        for label, command in (("New", self.new), ("Open…", self.open), ("Save", self.save), ("Save as…", self.save_as)):
+            button = ttk.Button(bar, text=label, command=command)
+            button.pack(side="left", padx=(0, 4))
+            self._buttons.append(button)
+        self.title_label = ttk.Label(bar, text="Untitled")
+        self.title_label.pack(side="left", padx=8)
+
+        body = ttk.Frame(self)
+        body.pack(fill="both", expand=True, pady=(4, 0))
+        self.gutter = tk.Text(
+            body, width=5, padx=4, takefocus=0, borderwidth=0, background="#f0f0f0",
+            foreground="#808080", state="disabled", font=mono(self), wrap="none",
+        )
+        self.text = tk.Text(body, undo=True, wrap="none", font=mono(self))
+        yscroll = ttk.Scrollbar(body, orient="vertical", command=self._yview)
+        xscroll = ttk.Scrollbar(body, orient="horizontal", command=self.text.xview)
+        self.text.configure(
+            yscrollcommand=lambda first, last: self._on_text_scroll(yscroll, first, last),
+            xscrollcommand=xscroll.set,
+        )
+        self.gutter.grid(row=0, column=0, sticky="ns")
+        self.text.grid(row=0, column=1, sticky="nsew")
+        yscroll.grid(row=0, column=2, sticky="ns")
+        xscroll.grid(row=1, column=1, sticky="ew")
+        body.rowconfigure(0, weight=1)
+        body.columnconfigure(1, weight=1)
+
+        self.highlighter = Highlighter(self.text, engine)  # the engine picks the keyword list
+        self.text.bind("<<Modified>>", self._on_modified)
+        self._refresh()
+
+    # --- text and state ---------------------------------------------------
+    def get_text(self) -> str:
+        return self.text.get("1.0", "end-1c")
+
+    def set_text(self, text: str) -> None:
+        self.text.delete("1.0", "end")
+        self.text.insert("1.0", text)
+        self.text.edit_reset()
+        self._refresh()
+        self.highlighter.now()
+
+    def destroy(self) -> None:
+        self.highlighter.cancel()
+        super().destroy()
+
+    def title(self) -> str:
+        return self.doc.title(self.get_text())
+
+    def is_dirty(self) -> bool:
+        return self.doc.is_dirty(self.get_text())
+
+    def log_label(self) -> str:
+        return self.doc.log_label(self.get_text())
+
+    def script_stem(self) -> str:
+        return self.doc.stem()
+
+    def set_enabled(self, enabled: bool) -> None:
+        state = "normal" if enabled else "disabled"
+        self.text.configure(state=state)
+        for button in self._buttons:
+            button.configure(state=state)
+
+    # --- file commands ----------------------------------------------------
+    def new(self) -> bool:
+        if not self.confirm_discard():
+            return False
+        self.doc = ScriptDoc()
+        self.set_text("")
+        return True
+
+    def open(self, path=None) -> bool:
+        if not self.confirm_discard():
+            return False
+        if path is None:
+            path = filedialog.askopenfilename(parent=self, initialdir=self._folder or None, filetypes=SQL_FILETYPES)
+            if not path:
+                return False
+        try:
+            doc = ScriptDoc.open(path)
+        except ScriptReadError as exc:
+            messagebox.showerror("Open script", str(exc), parent=self)
+            return False
+        self.doc = doc
+        self.set_text(doc.saved_text)
+        self._remember_folder(path)
+        return True
+
+    def save(self) -> bool:
+        if self.doc.path is None:
+            return self.save_as()
+        return self._write(self.doc.path)
+
+    def save_as(self, path=None) -> bool:
+        if path is None:
+            path = filedialog.asksaveasfilename(
+                parent=self, initialdir=self._folder or None, defaultextension=".sql",
+                filetypes=SQL_FILETYPES, initialfile=self.doc.path.name if self.doc.path else "untitled.sql",
+            )
+            if not path:
+                return False
+        if not self._write(Path(path)):
+            return False
+        self._remember_folder(path)
+        return True
+
+    def confirm_discard(self) -> bool:
+        """True when it is fine to replace the current text (saved, discarded, or clean)."""
+        if not self.is_dirty():
+            return True
+        name = self.doc.path.name if self.doc.path else "Untitled"
+        if self.context:
+            name += f" ({self.context})"
+        answer = ask_save_changes(self, name)
+        if answer is None:
+            return False
+        return self.save() if answer else True
+
+    # --- internals --------------------------------------------------------
+    def _write(self, path: Path) -> bool:
+        try:
+            self.doc.save_as(path, self.get_text())
+        except OSError as exc:
+            messagebox.showerror("Save script", f"{path}: {exc}", parent=self)
+            return False
+        self._refresh()
+        return True
+
+    def _remember_folder(self, path) -> None:
+        self._folder = str(Path(path).parent)
+        self._on_folder_change(self._folder)
+
+    def _yview(self, *args) -> None:
+        self.text.yview(*args)
+        self.gutter.yview(*args)
+
+    def _on_text_scroll(self, scrollbar, first, last) -> None:
+        scrollbar.set(first, last)
+        self.gutter.yview_moveto(first)
+
+    def _on_modified(self, _event=None) -> None:
+        if self.text.edit_modified():
+            self.text.edit_modified(False)
+            self._refresh()
+            self.highlighter.later()
+
+    def _refresh(self) -> None:
+        lines = int(self.text.index("end-1c").split(".")[0])
+        self.gutter.configure(state="normal")
+        self.gutter.delete("1.0", "end")
+        self.gutter.insert("1.0", "\n".join(str(i) for i in range(1, lines + 1)))
+        self.gutter.configure(state="disabled")
+        self.gutter.yview_moveto(self.text.yview()[0])
+        self.title_label.configure(text=self.title())
+        self._on_change()
