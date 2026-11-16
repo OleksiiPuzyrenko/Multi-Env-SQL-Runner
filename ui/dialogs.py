@@ -603,6 +603,39 @@ def confirm_protected(parent, env: Environment) -> bool:
     )
 
 
+REPLACE_LIST = "replace"
+ADD_TO_LIST = "add"
+
+
+def add_folder_choices() -> list[tuple[str, str | None]]:
+    return [("Replace the list", REPLACE_LIST), ("Add to the list", ADD_TO_LIST), ("Cancel", None)]
+
+
+def ask_add_folder(parent, count: int, folder: str) -> str | None:
+    """Add folder on a non-empty Multi-script list: REPLACE_LIST, ADD_TO_LIST or None (Cancel / window closed)."""
+    win = tk.Toplevel(parent)
+    win.title("Add folder")
+    win.transient(parent)
+    choice: dict[str, str | None] = {"value": None}
+    scripts = "1 script" if count == 1 else f"{count} scripts"
+    ttk.Label(win, text=f"The list has {scripts}. Add the .sql files of\n{folder}:", justify="left").pack(
+        anchor="w", padx=10, pady=(10, 4))
+    buttons = ttk.Frame(win)
+    buttons.pack(pady=10, padx=10)
+
+    def pick(value: str | None) -> None:
+        choice["value"] = value
+        win.destroy()
+
+    for label, value in add_folder_choices():
+        ttk.Button(buttons, text=label, command=lambda v=value: pick(v)).pack(side="left", padx=5)
+    win.protocol("WM_DELETE_WINDOW", lambda: pick(None))
+    win.bind("<Escape>", lambda e: pick(None))
+    win.grab_set()
+    win.wait_window()
+    return choice["value"]
+
+
 def ask_save_changes(parent, title: str) -> bool | None:
     return messagebox.askyesnocancel("Unsaved changes", f"Save changes to {title}?", parent=parent)
 

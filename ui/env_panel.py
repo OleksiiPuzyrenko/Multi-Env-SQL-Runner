@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import tkinter as tk
+from dataclasses import replace
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from typing import Callable
 
@@ -11,6 +12,7 @@ from config import (
     ConfigError,
     ConfigStore,
     add_environment,
+    clone_name,
     dissolve_group,
     find_environment,
     group_label,
@@ -123,11 +125,13 @@ class EnvPanel(ttk.Frame):
         bar = ttk.Frame(self)
         bar.pack(fill="x", pady=(4, 0))
         self._edit_buttons = []
-        for icon, command in (("add", self._add), ("edit", self._edit), ("remove", self._remove),
+        for icon, command in (("add", self._add), ("clone", self.clone_selected), ("edit", self._edit),
+                              ("remove", self._remove),
                               ("up", lambda: self.move_selected(-1)), ("down", lambda: self.move_selected(1))):
             button = icon_button(bar, "", icon, command=command)
             button.pack(side="left", padx=1)
             self._edit_buttons.append(button)
+        self.clone_button = self._edit_buttons[1]
         self.import_button = None
         if engine == "mssql" and platforms.ssms_import_available():  # there is no SSMS outside Windows
             self.import_button = ttk.Button(bar, text="Import SSMS…", command=self._import_from_ssms)
@@ -410,6 +414,33 @@ class EnvPanel(ttk.Frame):
             return
         self._save()
         self.refresh()
+
+    def clone_selected(self) -> None:
+        """A new environment from the highlighted one: same settings (🔒 too), a free name, no password."""
+        name = self.selected_name()
+        if not name:
+            self._on_status("Select an environment to clone")
+            return
+        source = find_environment(self.store.config, name)
+        copy = replace(source, name=clone_name(self.store.config, name))
+        dialog = EnvironmentDialog(
+            self, f"Clone {name}", copy, groups=self._groups(), group=copy.group,
+            default_trust=self.store.config.trust_server_certificate, tester=self._tester,
+            groups_by_engine=self._groups_by_engine(), engine=copy.engine, credentials=self._credentials(),
+            windows_auth=platforms.windows_auth_available(self.store.config),
+        )
+        if dialog.result is None:
+            return
+        try:
+            add_environment(self.store.config, dialog.result, after=name)
+        except ConfigError as exc:
+            messagebox.showerror("Environment", str(exc), parent=self)
+            return
+        self._save()
+        self.refresh()
+        if self.tree.exists(dialog.result.name):
+            self.tree.selection_set(dialog.result.name)
+            self.tree.see(dialog.result.name)
 
     def _edit(self) -> None:
         iid = self.selected_iid()

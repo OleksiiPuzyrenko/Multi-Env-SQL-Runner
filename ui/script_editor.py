@@ -8,8 +8,10 @@ from typing import Callable
 
 from script_doc import ScriptDoc, ScriptReadError
 from ui.dialogs import ask_save_changes
+from ui.find_bar import FindBar
 from ui.fonts import mono
 from ui.highlight import Highlighter
+from ui.text_menu import add_edit_menu
 
 SQL_FILETYPES = [("SQL scripts", "*.sql"), ("All files", "*.*")]
 
@@ -53,12 +55,17 @@ class ScriptEditor(ttk.Frame):
             yscrollcommand=lambda first, last: self._on_text_scroll(yscroll, first, last),
             xscrollcommand=xscroll.set,
         )
-        self.gutter.grid(row=0, column=0, sticky="ns")
-        self.text.grid(row=0, column=1, sticky="nsew")
-        yscroll.grid(row=0, column=2, sticky="ns")
-        xscroll.grid(row=1, column=1, sticky="ew")
-        body.rowconfigure(0, weight=1)
+        # Row 0 is the find bar while it is open. The editor stays editable as a document: during a run its
+        # Replace buttons are disabled (the text is), not hidden.
+        self.find_bar = FindBar(body, self.text, can_replace=lambda: True,
+                                grid={"row": 0, "column": 0, "columnspan": 3, "sticky": "ew", "pady": (0, 4)})
+        self.gutter.grid(row=1, column=0, sticky="ns")
+        self.text.grid(row=1, column=1, sticky="nsew")
+        yscroll.grid(row=1, column=2, sticky="ns")
+        xscroll.grid(row=2, column=1, sticky="ew")
+        body.rowconfigure(1, weight=1)
         body.columnconfigure(1, weight=1)
+        add_edit_menu(self.text, lambda: str(self.text.cget("state")) == "normal", self.find_bar)
 
         self.highlighter = Highlighter(self.text, engine)  # the engine picks the keyword list
         self.text.bind("<<Modified>>", self._on_modified)
@@ -96,6 +103,7 @@ class ScriptEditor(ttk.Frame):
         self.text.configure(state=state)
         for button in self._buttons:
             button.configure(state=state)
+        self.find_bar.update_state()
 
     # --- file commands ----------------------------------------------------
     def new(self) -> bool:
@@ -179,6 +187,7 @@ class ScriptEditor(ttk.Frame):
             self.text.edit_modified(False)
             self._refresh()
             self.highlighter.later()
+            self.find_bar.text_changed()
 
     def _refresh(self) -> None:
         lines = int(self.text.index("end-1c").split(".")[0])

@@ -2,20 +2,26 @@
 from __future__ import annotations
 
 import tkinter as tk
+import tkinter.font as tkfont
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from engines import ENGINE_LABELS
 from liquibase import liquibase_warnings, script_mode
 from script_doc import ScriptDoc, ScriptReadError, read_script
-from ui.dialogs import ask_save_changes
+from ui.dialogs import REPLACE_LIST, ask_add_folder, ask_save_changes
+from text_search import contains
+from ui.find_bar import FindBar, clear_matches, highlight_matches
 from ui.highlight import Highlighter
 import platforms
 from ui.fonts import mono
 from ui.icons import icon_button
 from ui.scrolling import AutoScrollbar, keep_min_widths, scrolled_tree
+from ui.text_menu import add_edit_menu
 
 FILE_TYPES = [("SQL scripts", "*.sql"), ("All files", "*.*")]
+FOUND_TAG = "found"  # a list row whose file contains the searched text
+FOUND_COLOR = "#fff9c4"
 
 
 def _key(path) -> str:
@@ -88,6 +94,29 @@ class ScriptList(ttk.Frame):
         self.down_btn = icon_button(bar, "", "down", command=lambda: self.move(1))
         self.remove_btn = icon_button(bar, "", "remove", command=self.remove_selected)
         self.clear_btn = icon_button(bar, "", "clear", command=self.clear)
+
+        # Search across the files: matching rows are marked, never hidden (the list is the run order).
+        self._file_query = ""
+        self._found: list[int] = []
+        self.search_row = search_row = ttk.Frame(left)
+        search_row.grid(row=3, column=0, sticky="ew", pady=(4, 0))
+        ttk.Label(search_row, text="Find:").pack(side="left", padx=(0, 4))
+        self.search_var = tk.StringVar()
+        self.search_entry = ttk.Entry(search_row, textvariable=self.search_var, width=18)
+        self.search_entry.pack(side="left", fill="x", expand=True)
+        self.search_btn = ttk.Button(search_row, text="Search", command=self.search_files)
+        self.search_btn.pack(side="left", padx=(4, 0))
+        self.clear_search_btn = ttk.Button(search_row, text="Clear", command=self.clear_search)
+        self.clear_search_btn.pack(side="left", padx=(4, 0))
+        self.search_count = ttk.Label(search_row, text="")
+        self.search_count.pack(side="left", padx=(6, 0))
+        self.search_entry.bind("<Return>", lambda e: self.search_files() or "break")
+        # Bold as well as yellow: a selected row loses its background to the selection colour, not its font.
+        self._found_font = tkfont.nametofont("TkDefaultFont", root=self).copy()
+        self._found_font.configure(weight="bold")
+        self.tree.tag_configure(FOUND_TAG, background=FOUND_COLOR, font=self._found_font)
+        for widget in (self.tree, self.search_entry):
+            widget.bind(platforms.modifier_binding(), self.focus_search, add="+")
         self._buttons = (self.add_files_btn, self.add_folder_btn, self.up_btn, self.down_btn,
                          self.remove_btn, self.clear_btn)
         for button in self._buttons:
@@ -116,11 +145,16 @@ class ScriptList(ttk.Frame):
             self.gutter.yview_moveto(first)
 
         self.preview.configure(yscrollcommand=on_scroll, xscrollcommand=xscroll.set)
-        self.gutter.grid(row=0, column=0, sticky="ns")
-        self.preview.grid(row=0, column=1, sticky="nsew")
-        scroll.grid(row=0, column=2, sticky="ns")
-        xscroll.grid(row=1, column=1, sticky="ew")
-        body.rowconfigure(0, weight=1)
+        # Row 0 is the find bar while it is open. Replace only while a file is edited; a run disables its buttons.
+        self.preview_find = FindBar(body, self.preview, can_replace=lambda: self.editing,
+                                    grid={"row": 0, "column": 0, "columnspan": 3, "sticky": "ew", "pady": (0, 4)},
+                                    on_close=self._highlight_file_query)
+        add_edit_menu(self.preview, lambda: self.editing and self._enabled, self.preview_find)
+        self.gutter.grid(row=1, column=0, sticky="ns")
+        self.preview.grid(row=1, column=1, sticky="nsew")
+        scroll.grid(row=1, column=2, sticky="ns")
+        xscroll.grid(row=2, column=1, sticky="ew")
+        body.rowconfigure(1, weight=1)
         body.columnconfigure(1, weight=1)
         body.grid(row=1, column=0, columnspan=3, sticky="nsew")
         right.rowconfigure(1, weight=1)
@@ -128,18 +162,19 @@ class ScriptList(ttk.Frame):
 
         paned.add(left, weight=1)
         paned.add(right, weight=2)
-        for widget in (self.header, self.preview_bar, bar):
+        for widget in (self.header, self.preview_bar, bar, self.search_row):
             widget.bind("<Configure>", lambda e: self.align_rows(), add="+")
         self._update_edit_bar()
         self.align_rows()
 
     def align_rows(self) -> None:
         """Give both sides' header rows one height and the preview's bottom row the button row's height
-        (with their 4 px gaps), so the list and the preview start and end at the same height."""
+        plus the search row (with their 4 px gaps), so the list and the preview start and end at the same height."""
         top = max(self.header.winfo_reqheight(), self.preview_bar.winfo_reqheight()) + 4
         self._left.rowconfigure(0, minsize=top)
         self._right.rowconfigure(0, minsize=top)
-        self._right.rowconfigure(2, minsize=self.bar.winfo_reqheight() + 4)
+        bottom = self.bar.winfo_reqheight() + 4 + self.search_row.winfo_reqheight() + 4
+        self._right.rowconfigure(2, minsize=bottom)
 
     # --- state ------------------------------------------------------------------
     def files(self) -> list[str]:
@@ -178,6 +213,65 @@ class ScriptList(ttk.Frame):
                 return
         self._show_preview()
 
+    # --- search across the files ----------------------------------------------------
+    def search_files(self) -> None:
+        """Mark the files that contain the text (the edited file by its text on the screen)."""
+        query = self.search_var.get()
+        if not query:
+            self.clear_search()
+            return
+        self._file_query = query
+        self._mark_found()
+        if not self.preview_find.is_open:
+            self._highlight_file_query()
+
+    def clear_search(self) -> None:
+        self.search_var.set("")
+        self._file_query = ""
+        self._found = []
+        for index in range(len(self._files)):
+            self.tree.item(str(index), tags=())
+        self.search_count.configure(text="")
+        if not self.preview_find.is_open:
+            clear_matches(self.preview)
+
+    def found(self) -> list[int]:
+        return list(self._found)
+
+    def focus_search(self, event) -> str | None:
+        """Ctrl+F (Cmd+F) in the list or the search field, in any layout."""
+        if platforms.key_letter(event) != "f":
+            return None
+        self.search_entry.focus_set()
+        self.search_entry.select_range(0, "end")
+        return "break"
+
+    def _file_text(self, index: int) -> str | None:
+        if self.editing and index == self._edit_index():
+            return self.preview_text()
+        try:
+            return read_script(self._files[index])
+        except (ScriptReadError, OSError):
+            return None
+
+    def _mark_found(self) -> None:
+        self._found = []
+        for index in range(len(self._files)):
+            text = self._file_text(index)
+            hit = text is not None and contains(text, self._file_query)
+            if hit:
+                self._found.append(index)
+            self.tree.item(str(index), tags=(FOUND_TAG,) if hit else ())
+        self.search_count.configure(text=f"{len(self._found)} of {len(self._files)}")
+
+    def _highlight_file_query(self) -> None:
+        """The file search's matches in the preview (when the find bar is closed); scrolls to the first."""
+        if not self._file_query:
+            return
+        ranges = highlight_matches(self.preview, self._file_query)
+        if ranges:
+            self.preview.see(ranges[0][0])
+
     # --- editing ------------------------------------------------------------------
     def add(self, paths) -> int:
         known = {_key(f) for f in self._files}
@@ -214,6 +308,14 @@ class ScriptList(ttk.Frame):
         if not found:
             self._on_status(f"No .sql files in {folder}")
             return
+        if self._files:
+            answer = ask_add_folder(self, len(self._files), str(folder))
+            if answer is None:
+                return
+            if answer == REPLACE_LIST:
+                if not self.confirm_leave_edit():
+                    return
+                self._files = []  # the answer already covers "Remove all N scripts?"
         self.add(found)
 
     def move(self, delta: int) -> None:
@@ -276,6 +378,8 @@ class ScriptList(ttk.Frame):
             self.tree.insert("", "end", iid=str(index), text=text, values=values)
         if selected is not None and selected < len(self._files):
             self.tree.selection_set(str(selected))
+        if self._file_query:
+            self._mark_found()
         self._show_preview()
 
     def row_text(self, index: int) -> tuple[str, ...]:
@@ -293,6 +397,11 @@ class ScriptList(ttk.Frame):
         self.highlighter.now()
         self._readable = readable
         self._update_edit_bar()
+        self.preview_find.update_state()
+        if self.preview_find.is_open:
+            self.preview_find.search()  # the same query on the new text
+        else:
+            self._highlight_file_query()
 
     def _update_gutter(self) -> None:
         text = self.preview_text()
@@ -402,6 +511,7 @@ class ScriptList(ttk.Frame):
         self._edit = None
         self.preview.configure(state="disabled")
         self._update_edit_bar()
+        self.preview_find.update_state()
 
     def _update_edit_bar(self) -> None:
         for button in (self.edit_btn, self.save_btn, self.close_btn):
@@ -426,6 +536,7 @@ class ScriptList(ttk.Frame):
             self._update_gutter()
             self._update_edit_bar()
             self.highlighter.later()
+            self.preview_find.text_changed()
 
     def _save_key(self, event=None) -> str | None:
         """Ctrl+S (Cmd+S on macOS), in any keyboard layout."""
@@ -448,3 +559,4 @@ class ScriptList(ttk.Frame):
             button.configure(state="normal" if enabled else "disabled")
         self.preview.configure(state="normal" if enabled and self.editing else "disabled")
         self._update_edit_bar()
+        self.preview_find.update_state()

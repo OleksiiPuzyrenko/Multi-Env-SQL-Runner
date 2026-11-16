@@ -14,7 +14,7 @@ ICON_DIR = Path(__file__).resolve().parent / "icons"
 # what a button does → its icon file (ui/icons/<name>.png)
 BUTTON_ICONS = {
     "run": "run", "stop": "stop", "logs": "folder", "edit_config": "gear", "edit": "edit",
-    "add": "add", "remove": "remove", "up": "up", "down": "down", "clear": "clear",
+    "add": "add", "clone": "clone", "remove": "remove", "up": "up", "down": "down", "clear": "clear",
 }
 
 _CACHE: dict[tuple[object, str], tk.PhotoImage] = {}

@@ -14,12 +14,13 @@ _FALLBACK_FONT = "TkFixedFont"
 
 # The shortcut keys by physical position, for layouts whose letters are not Latin (Cyrillic, Hebrew, Greek, ...).
 _KEYCODES = {
-    WINDOWS: {65: "a", 67: "c", 83: "s"},  # virtual-key codes
-    LINUX: {38: "a", 54: "c", 39: "s"},  # X11 / evdev key codes of a PC keyboard
-    MAC: {0: "a", 8: "c", 1: "s"},  # kVK_ANSI_* virtual key codes; not checked on a real Mac
+    WINDOWS: {65: "a", 67: "c", 83: "s", 88: "x", 86: "v", 70: "f", 72: "h"},  # virtual-key codes
+    LINUX: {38: "a", 54: "c", 39: "s", 53: "x", 55: "v", 41: "f", 43: "h"},  # X11 / evdev codes, PC keyboard
+    MAC: {0: "a", 8: "c", 1: "s", 7: "x", 9: "v", 3: "f", 4: "h"},  # kVK_ANSI_* codes; not checked on a real Mac
 }
-_SHORTCUT_LETTERS = {"a", "c", "s"}
+_SHORTCUT_LETTERS = {"a", "c", "s", "x", "v", "f", "h"}
 _SHIFT = 0x1
+_ALT = {WINDOWS: 0x20000, LINUX: 0x8, MAC: 0x10}  # the Alt / Option bit of a Tk event's state
 
 _KEY_STORES = {
     WINDOWS: ("Windows Credential Manager", "Credential Manager"),
@@ -117,11 +118,13 @@ def _tk_patchlevel(event) -> str | None:
 
 
 def key_letter(event, system_name: str | None = None, tk_patchlevel: str | None = None) -> str | None:
-    """"a", "c" or "s" for a shortcut key in any keyboard layout, else None.
+    """"a", "c", "s", "x", "v", "f" or "h" for a shortcut key in any keyboard layout, else None.
 
     A Latin layout counts the letter itself (on AZERTY the key labelled A is A); a non-Latin one counts the
     physical key, since its letters are not a, c or s."""
     name = resolve(system_name)
+    if getattr(event, "state", 0) & _ALT[name]:
+        return None  # AltGr (Ctrl+Alt on Windows) types a letter: Polish a-ogonek, Hungarian @ on AltGr+V
     keysym = getattr(event, "keysym", "") or ""
     if len(keysym) == 1 and keysym.isascii() and keysym.isalpha():
         letter = keysym.lower()

@@ -558,10 +558,25 @@ def check_group_engine(config: AppConfig, env: Environment, exclude: str | None 
         )
 
 
-def add_environment(config: AppConfig, env: Environment) -> None:
+def add_environment(config: AppConfig, env: Environment, after: str | None = None) -> None:
+    """Add at the end of its group, or right after `after` when that environment is in the same group."""
     validate_env_name(config, env.name)
     check_group_engine(config, env)
-    _insert_in_group(config, env)
+    source = next((i for i, e in enumerate(config.environments)
+                   if after is not None and _key(e.name) == _key(after) and e.group == env.group), None)
+    if source is None:
+        _insert_in_group(config, env)
+    else:
+        config.environments.insert(source + 1, env)
+
+
+def clone_name(config: AppConfig, name: str) -> str:
+    """A free name for a copy of `name`: "QA (copy)", then "QA (copy 2)", "QA (copy 3)", …"""
+    taken = {_key(e.name) for e in config.environments}
+    candidate, n = f"{name} (copy)", 2
+    while _key(candidate) in taken:
+        candidate, n = f"{name} (copy {n})", n + 1
+    return candidate
 
 
 def replace_environment(config: AppConfig, old_name: str, env: Environment) -> None:

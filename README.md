@@ -87,7 +87,8 @@ On the first start, the app copies `config_example.json` to `config.json` and sa
 
 **Environments**
 
-- Add, edit, remove and reorder environments with the buttons under the list (`+ ✎ − ↑ ↓`).
+- Add, clone, edit, remove and reorder environments with the buttons under the list (`+ ⧉ ✎ − ↑ ↓`).
+- **Clone** (⧉) opens the editor with a copy of the highlighted environment: same server, database, user, group and 🔒, named `QA (copy)`. Change what differs (for example the database or the user) and press OK; the copy goes right under the original. The password is not copied: it is kept per server and user, so with the same user a saved password works at once, and with another user it is asked on first connection.
 - The order of the list is the run order. DEV should go before PROD.
 - Click the ☐ / ☑ column to check environments.
 - Set 🔒 in the environment editor to get a Yes / No prompt before the script runs there.
@@ -180,11 +181,16 @@ This was not tested live. It is off by default; with it off, the environment edi
 - Use **New**, **Open…**, **Save** and **Save as…** to manage the script.
 - The run always executes the text that is in the editor, saved or not.
 - SQL is highlighted with SSMS-like colours (keywords blue, comments green, strings red, `@@` variables pink), in the editor and in the Multi-script preview. Each tab uses its engine's keywords. It is a simple word-level colouring, so a column named like a keyword is coloured too.
+- Right-click the SQL (in the editor and in the Multi-script preview) for **Cut**, **Copy**, **Paste**, **Select all**, **Find…** and **Replace…**. The shortcuts Ctrl+X / C / V / A / F / H (Cmd on macOS) work in any keyboard layout, Russian included. In the read-only preview only Copy, Select all and Find are available; Cut, Paste and Replace come back after **✎ Edit**.
+- **Find** (Ctrl+F) opens a bar above the text: type a word and every match is highlighted, with `2 of 7` next to it. **Enter** / **▼** go to the next match, **Shift+Enter** / **▲** to the previous one; **Esc** or **✕** closes the bar. The search is plain: any part of a word, upper and lower case alike.
+- **Replace** (Ctrl+H, or the **▸** button left of Find, which turns into **▾** and hides the row again) adds a second row: **Replace** changes the current match and goes to the next, **Replace all** changes every match at once, and one Ctrl+Z undoes it. An empty Replace field deletes the matches. During a run you can still find, but not replace.
 
 **Multi-script**
 
 - Each tab has a switch above its script: **Script** (the editor) or **Multi-script** (a list of files). The editor keeps its text while the list is shown. The mode and the list are remembered per tab.
 - **Add files…** adds one or more `.sql` files; **Add folder…** adds a folder's `.sql` files (no subfolders). Both add files sorted by name. **↑ / ↓** change the order, **−** removes a file, **✕** clears the list. A file already in the list is not added twice.
+- When the list is not empty, **Add folder…** asks: **Replace the list** (the folder's files become the list), **Add to the list** or **Cancel**.
+- **Find** under the buttons searches all files of the list (plain, upper and lower case alike): press **Search** or Enter, and the files that contain the text are marked in bold on yellow (the bold stays visible on the selected row), with `3 of 12` next to it. Nothing is hidden, so the order and ↑ / ↓ stay as they are. Pick a marked file and its matches are highlighted in the preview. The marks follow when you add, remove or save files; **Clear** removes them. Ctrl+F in the list jumps to this field. A file being edited is searched as it is on the screen.
 - The right side shows the highlighted file, read-only. **✎ Edit** opens it for editing in place, one file per tab at a time; **Save** (or Ctrl+S) writes it, **Close** goes back to read-only. With unsaved changes, picking another file, removing it, clearing the list, switching to Script or closing the window asks Save / Don't save / Cancel; **↑ / ↓** and adding files keep the edit. The app reads every file again when you press Run, so Run with unsaved changes asks too: Save runs the saved file, Don't save runs the file on disk and keeps your changes open.
 - A missing file or one that is not UTF-8 is marked ⚠, and the run does not start until you fix or remove it.
 - The run goes environment by environment: all scripts on DEV, then all scripts on QA, and so on. Each script gets its own connection, as if you ran the file on its own. 🔒 asks once per environment, before its scripts.
