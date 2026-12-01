@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import tkinter as tk
 from dataclasses import replace
-from tkinter import filedialog, messagebox, simpledialog, ttk
+from tkinter import filedialog, ttk
+from ui import messages as messagebox  # themed, same API
 from typing import Callable
 
 from config import (
@@ -28,10 +29,11 @@ from config import (
     set_members,
 )
 from ssms_import import ImportResult, find_regsrvr_files, import_servers, parse_registered_servers
-from ui.dialogs import EnvironmentDialog, ask_save_set
+from ui.dialogs import EnvironmentDialog, ask_save_set, ask_string
 import platforms
 from ui.icons import icon_button, load_icon
 from ui.scrolling import keep_min_widths, scrolled_tree
+from ui.theme import on_theme_change
 from ui.ssms_import_dialog import choose_servers
 
 CHECKED, UNCHECKED, PARTIAL = "☑", "☐", "◩"
@@ -115,7 +117,8 @@ class EnvPanel(ttk.Frame):
             self.tree.column(col, width=width, stretch=False,
                              anchor="center" if col in ("check", "lock", "run") else "w")
         keep_min_widths(self.tree)
-        self.tree.tag_configure(PROTECTED_TAG, foreground=PROTECTED_COLOR)
+        on_theme_change(self.tree, lambda colours: self.tree.tag_configure(PROTECTED_TAG,
+                                                                         foreground=colours["protected_fg"]))
         tree_box.pack(fill="both", expand=True)
         self.tree.bind("<Button-1>", self._on_click)
         self.tree.bind("<Double-1>", self._on_double_click)
@@ -476,7 +479,7 @@ class EnvPanel(ttk.Frame):
     def _rename_group(self, group: str) -> None:
         if not group:
             return  # "(Ungrouped)" is not a real group
-        new = simpledialog.askstring("Rename group", "Group name:", parent=self, initialvalue=group)
+        new = ask_string(self, "Rename group", "Group name:", initialvalue=group)
         if new is None or new.strip() == group:
             return
         try:

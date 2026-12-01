@@ -4,6 +4,7 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk
 
+import platforms
 from config import MultiScriptState, last_folder, remember_folder
 from engines import ENGINE_LABELS
 from ui.env_panel import NOT_SAVED, EnvPanel
@@ -79,16 +80,17 @@ class EngineTab(ttk.Frame):
         self._on_change()
 
     def _show_mode(self) -> None:
-        if self.multi:
-            self.switch.pack_forget()
-            self.editor.pack_forget()
-            self.script_list.refresh()
-            self.script_list.pack(fill="both", expand=True)
-        else:
-            self.script_list.pack_forget()
-            self.editor.pack_forget()
-            self.switch.pack(fill="x", pady=(0, 4))
-            self.editor.pack(fill="both", expand=True)
+        with platforms.redraw_held(self.editor.master):  # shown once laid out, not filling in piece by piece
+            if self.multi:
+                self.switch.pack_forget()
+                self.editor.pack_forget()
+                self.script_list.refresh()
+                self.script_list.pack(fill="both", expand=True)
+            else:
+                self.script_list.pack_forget()
+                self.editor.pack_forget()
+                self.switch.pack(fill="x", pady=(0, 4))
+                self.editor.pack(fill="both", expand=True)
 
     def _remember_folder(self, kind: str, folder: str) -> None:
         remember_folder(self.store.config, self.engine, kind, folder)

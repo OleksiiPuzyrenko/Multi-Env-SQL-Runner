@@ -4,7 +4,8 @@ from __future__ import annotations
 import tkinter as tk
 import tkinter.font as tkfont
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, ttk
+from ui import messages as messagebox  # themed, same API
 
 from engines import ENGINE_LABELS
 from liquibase import liquibase_warnings, script_mode
@@ -14,10 +15,11 @@ from text_search import contains
 from ui.find_bar import FindBar, clear_matches, highlight_matches
 from ui.highlight import Highlighter
 import platforms
-from ui.fonts import mono
+from ui.fonts import mono_font, zoomable
 from ui.icons import icon_button
 from ui.scrolling import AutoScrollbar, keep_min_widths, scrolled_tree
 from ui.text_menu import add_edit_menu
+from ui.theme import on_theme_change, style_text
 
 FILE_TYPES = [("SQL scripts", "*.sql"), ("All files", "*.*")]
 FOUND_TAG = "found"  # a list row whose file contains the searched text
@@ -63,7 +65,7 @@ class ScriptList(ttk.Frame):
         self._edit: ScriptDoc | None = None  # the one file open for editing, if any
         self._enabled = True
 
-        paned = ttk.PanedWindow(self, orient="horizontal")
+        self.paned = paned = ttk.PanedWindow(self, orient="horizontal")  # list | preview; its splitter is saved
         paned.pack(fill="both", expand=True)
 
         # Three rows on both sides: header, list / preview, buttons. align_rows() makes the preview's
@@ -115,6 +117,7 @@ class ScriptList(ttk.Frame):
         self._found_font = tkfont.nametofont("TkDefaultFont", root=self).copy()
         self._found_font.configure(weight="bold")
         self.tree.tag_configure(FOUND_TAG, background=FOUND_COLOR, font=self._found_font)
+        on_theme_change(self.tree, lambda colours: self.tree.tag_configure(FOUND_TAG, background=colours["found_bg"]))
         for widget in (self.tree, self.search_entry):
             widget.bind(platforms.modifier_binding(), self.focus_search, add="+")
         self._buttons = (self.add_files_btn, self.add_folder_btn, self.up_btn, self.down_btn,
@@ -131,9 +134,13 @@ class ScriptList(ttk.Frame):
         self.save_btn = ttk.Button(self.preview_bar, text="Save", command=self.save_edit)
         self.edit_btn = icon_button(self.preview_bar, "Edit", "edit", command=self.start_edit)
         body = ttk.Frame(right)  # text, line numbers and both scrollbars, in the row level with the list
-        self.gutter = tk.Text(body, width=5, state="disabled", font=mono(self), background="#f0f0f0",
+        self.gutter = tk.Text(body, width=5, height=1, state="disabled", font=mono_font(self), background="#f0f0f0",
                               foreground="#808080", takefocus=0)
-        self.preview = tk.Text(body, wrap="none", state="disabled", font=mono(self), undo=True)
+        self.preview = tk.Text(body, wrap="none", state="disabled", font=mono_font(self), undo=True,
+                               width=1, height=1)  # sized by the layout, not by the font
+        zoomable(self.preview)
+        on_theme_change(self.preview, lambda colours: (style_text(self.preview, colours),
+                                                       style_text(self.gutter, colours, gutter=True)))
         self.highlighter = Highlighter(self.preview, engine)
         self.preview.bind("<<Modified>>", self._on_preview_modified)
         self.preview.bind(platforms.modifier_binding(), self._save_key)
@@ -309,7 +316,7 @@ class ScriptList(ttk.Frame):
             self._on_status(f"No .sql files in {folder}")
             return
         if self._files:
-            answer = ask_add_folder(self, len(self._files), str(folder))
+            answer = ask_add_folder(self._left, len(self._files), str(folder))  # over the list, by the button
             if answer is None:
                 return
             if answer == REPLACE_LIST:

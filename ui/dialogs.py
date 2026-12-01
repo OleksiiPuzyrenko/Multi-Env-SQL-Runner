@@ -3,7 +3,11 @@ from __future__ import annotations
 
 import threading
 import tkinter as tk
-from tkinter import messagebox, simpledialog, ttk
+from tkinter import simpledialog, ttk
+from ui import messages as messagebox  # themed, same API
+
+from ui.placement import place_over
+from ui.theme import current_palette, dress_window, on_theme_change, style_text
 
 from typing import Callable
 
@@ -93,7 +97,7 @@ class GroupPicker(ttk.Combobox):
             self._groups.append(group)
         self._current = group
         self._ask_name = ask_name or (
-            lambda: simpledialog.askstring("New group", "Group name:", parent=self.winfo_toplevel())
+            lambda: ask_string(self.winfo_toplevel(), "New group", "Group name:")
         )
         self._show_error = show_error or (
             lambda message: messagebox.showerror("Group", message, parent=self.winfo_toplevel())
@@ -135,7 +139,80 @@ class GroupPicker(ttk.Combobox):
         self.set(self._current or UNGROUPED_LABEL)
 
 
-class EnvironmentDialog(simpledialog.Dialog):
+class ThemedDialog(simpledialog.Dialog):
+    """simpledialog.Dialog with the theme's background and title bar and ttk buttons (its own are classic Tk
+    buttons on a classic frame, which stay light in the dark theme)."""
+
+    def __init__(self, parent, title=None):
+        # simpledialog.Dialog.__init__, except that the window is shown by place_over: simpledialog shows it
+        # unpainted, so it flashes white and then visibly draws itself.
+        self._themed_parent = parent
+        tk.Toplevel.__init__(self, parent)
+        self.withdraw()
+        if parent is not None and parent.winfo_viewable():
+            self.transient(parent)
+        if title:
+            self.title(title)
+        simpledialog._setup_dialog(self)
+        self.parent = parent
+        self.result = None
+        body = tk.Frame(self)
+        self.initial_focus = self.body(body)
+        body.pack(padx=5, pady=5)
+        self.buttonbox()
+        if self.initial_focus is None:
+            self.initial_focus = self
+        self.protocol("WM_DELETE_WINDOW", self.cancel)
+        place_over(self, parent)
+        if not self.winfo_exists():
+            return
+        self.initial_focus.focus_set()
+        if not self.winfo_viewable():  # place_over has normally drawn it already: no visibility event will come
+            self.wait_visibility()
+        self.grab_set()
+        self.wait_window(self)
+
+    def body(self, master):
+        dress_window(self)
+        background = str(ttk.Style(self).lookup("TFrame", "background"))
+        if background:
+            master.configure(background=background)
+        return None
+
+    def buttonbox(self):
+        box = ttk.Frame(self)
+        ttk.Button(box, text="OK", width=10, command=self.ok, default="active").pack(side="left", padx=5, pady=5)
+        ttk.Button(box, text="Cancel", width=10, command=self.cancel).pack(side="left", padx=5, pady=5)
+        self.bind("<Return>", self.ok)
+        self.bind("<Escape>", self.cancel)
+        box.pack()
+
+
+class _AskString(ThemedDialog):
+    def __init__(self, parent, title: str, prompt: str, initialvalue: str = ""):
+        self._prompt, self._initial, self.value = prompt, initialvalue, None
+        super().__init__(parent, title)
+
+    def body(self, master):
+        super().body(master)
+        ttk.Label(master, text=self._prompt).grid(row=0, column=0, sticky="w", padx=5)
+        self.entry = ttk.Entry(master, width=30)
+        self.entry.insert(0, self._initial)
+        self.entry.select_range(0, "end")  # typing replaces the old name, as simpledialog.askstring did
+        self.entry.icursor("end")
+        self.entry.grid(row=1, column=0, sticky="ew", padx=5, pady=(2, 0))
+        return self.entry
+
+    def apply(self):
+        self.value = self.entry.get()
+
+
+def ask_string(parent, title: str, prompt: str, initialvalue: str = "") -> str | None:
+    """A themed simpledialog.askstring: the text, or None when cancelled."""
+    return _AskString(parent, title, prompt, initialvalue).value
+
+
+class EnvironmentDialog(ThemedDialog):
     """Add/edit one environment. After closing, .result is an Environment or None."""
 
     def __init__(
@@ -175,6 +252,7 @@ class EnvironmentDialog(simpledialog.Dialog):
         return caption
 
     def body(self, master):
+        super().body(master)
         self._hidden_for: dict[str, list] = {"mssql": [], "postgresql": []}
         self._vars: dict[str, tk.StringVar] = {}
         self._engine = tk.StringVar(value=ENGINE_LABELS.get(self._env.engine, "MS SQL"))
@@ -207,7 +285,7 @@ class EnvironmentDialog(simpledialog.Dialog):
             auth_cell, textvariable=self._auth, values=choices, state="readonly", width=38
         )
         auth_box.pack(anchor="w")
-        self._auth_note = ttk.Label(auth_cell, foreground="#555555", wraplength=280,
+        self._auth_note = ttk.Label(auth_cell, foreground=current_palette(master)["note_fg"], wraplength=280,
                                     text="" if self._windows_auth else WINDOWS_AUTH_OFF_NOTE)
         if not self._windows_auth:
             self._auth_note.pack(anchor="w")
@@ -249,7 +327,8 @@ class EnvironmentDialog(simpledialog.Dialog):
             ttk.Separator(master).grid(row=16, column=0, columnspan=2, sticky="ew", pady=(6, 2))
             self._test_btn = ttk.Button(master, text="Test connection", command=self._test_connection)
             self._test_btn.grid(row=17, column=0, sticky="w", padx=4, pady=2)
-            self._test_result = tk.Label(master, text="", anchor="w", justify="left", wraplength=330)
+            self._test_result = tk.Label(master, text="", anchor="w", justify="left", wraplength=330,
+                                         background=str(ttk.Style(master).lookup("TFrame", "background")))
             self._test_result.grid(row=17, column=1, sticky="w", padx=4, pady=2)
         engine_box.bind("<<ComboboxSelected>>", lambda e: self._engine_changed())
         self._engine_changed()
@@ -277,7 +356,8 @@ class EnvironmentDialog(simpledialog.Dialog):
         )
 
     def _show_test_result(self, ok: bool | None, text: str) -> None:
-        colour = {True: "#107c10", False: "#c00000", None: "#555555"}[ok]
+        colours = current_palette(self)
+        colour = {True: colours["ok_fg"], False: colours["error_fg"], None: colours["note_fg"]}[ok]
         mark = {True: "✔ ", False: "✖ ", None: ""}[ok]
         self._test_result.configure(text=mark + text, fg=colour)
 
@@ -339,7 +419,7 @@ class EnvironmentDialog(simpledialog.Dialog):
         self._change_btn.grid(row=0, column=1, padx=(4, 0))
         self._forget_btn = ttk.Button(box, text="Forget", command=self._forget_password, width=7)
         self._forget_btn.grid(row=0, column=2, padx=(4, 0))
-        self._password_note = ttk.Label(box, foreground="#555555")
+        self._password_note = ttk.Label(box, foreground=current_palette(master)["note_fg"])
         self._password_note.grid(row=1, column=0, columnspan=3, sticky="w")
         can_remember = self._credentials is not None and self._credentials.can_remember
         self._remember = tk.BooleanVar(value=can_remember)
@@ -347,7 +427,7 @@ class EnvironmentDialog(simpledialog.Dialog):
                                              variable=self._remember)
         self._remember_box.grid(row=2, column=0, columnspan=3, sticky="w")
         no_store = self._credentials is not None and not can_remember
-        self._no_store_note = ttk.Label(box, foreground="#555555", text=NO_KEY_STORE_NOTE if no_store else "")
+        self._no_store_note = ttk.Label(box, foreground=current_palette(master)["note_fg"], text=NO_KEY_STORE_NOTE if no_store else "")
         if no_store:
             self._no_store_note.grid(row=3, column=0, columnspan=3, sticky="w")
 
@@ -444,7 +524,7 @@ def save_set_choice(choice: str, new_name: str, all_sets) -> str:
     return name
 
 
-class SaveSetDialog(simpledialog.Dialog):
+class SaveSetDialog(ThemedDialog):
     """Save the checked environments into an existing set of this tab or into a new one."""
 
     def __init__(self, parent, own_sets: list[str], all_sets, current: str, count: int):
@@ -455,6 +535,7 @@ class SaveSetDialog(simpledialog.Dialog):
         super().__init__(parent, "Save as set")
 
     def body(self, master):
+        super().body(master)
         noun = "environment" if self._count == 1 else "environments"
         ttk.Label(master, text=f"Save {self._count} checked {noun} as:").grid(
             row=0, column=0, columnspan=2, sticky="w", padx=4, pady=(4, 6)
@@ -469,7 +550,7 @@ class SaveSetDialog(simpledialog.Dialog):
         self._new_name = tk.StringVar()
         self._entry = ttk.Entry(master, textvariable=self._new_name, width=34)
         self._entry.grid(row=2, column=1, padx=4, pady=2)
-        self._note = ttk.Label(master, foreground="#808080")
+        self._note = ttk.Label(master, foreground=current_palette(master)["faint_fg"])
         self._note.grid(row=3, column=0, columnspan=2, sticky="w", padx=4, pady=(4, 0))
         self._choice_changed()
         return self._entry if self._choice.get() == NEW_SET_ITEM else self._combo
@@ -495,7 +576,7 @@ def ask_save_set(parent, own_sets: list[str], all_sets, current: str, count: int
     return SaveSetDialog(parent, own_sets, all_sets, current, count).result
 
 
-class PasswordDialog(simpledialog.Dialog):
+class PasswordDialog(ThemedDialog):
     """Hidden password entry with an optional "Remember in" the system's key store."""
 
     def __init__(self, parent, env: Environment, can_remember: bool):
@@ -504,6 +585,7 @@ class PasswordDialog(simpledialog.Dialog):
         super().__init__(parent, f"Password for {env.name}")
 
     def body(self, master):
+        super().body(master)
         ttk.Label(master, text=f"SQL login {self._env.user} on {self._env.server}").grid(
             row=0, column=0, columnspan=2, sticky="w", padx=4, pady=(4, 6)
         )
@@ -516,7 +598,7 @@ class PasswordDialog(simpledialog.Dialog):
         box.grid(row=2, column=0, columnspan=2, sticky="w", padx=4, pady=4)
         if not self._can_remember:
             box.configure(state="disabled")
-            ttk.Label(master, text=NO_KEY_STORE_NOTE, foreground="#555555").grid(
+            ttk.Label(master, text=NO_KEY_STORE_NOTE, foreground=current_palette(master)["note_fg"]).grid(
                 row=3, column=0, columnspan=2, sticky="w", padx=4)
         return entry
 
@@ -545,15 +627,16 @@ def failure_texts(env_name: str, script) -> tuple[str, str]:
     return f"{env_name} — script {number}/{total} failed", f"The script {label} ({number}/{total}) failed on {env_name}:"
 
 
-def ask_failure_choice(parent, env_name: str, error: str, script=None) -> str:
+def failure_window(parent, env_name: str, error: str, script, choice: dict) -> tk.Toplevel:
+    """The failure question, centred over `parent`; the picked value goes to choice["value"]."""
     title, intro = failure_texts(env_name, script)
     win = tk.Toplevel(parent)
     win.title(title)
-    win.transient(parent)
-    choice = {"value": ABORT}
+    win.transient(parent.winfo_toplevel())
 
     ttk.Label(win, text=intro).pack(anchor="w", padx=10, pady=(10, 4))
     text = tk.Text(win, height=8, width=80, wrap="word")
+    style_text(text, current_palette(win))
     text.insert("1.0", error)
     text.configure(state="disabled")
     text.pack(fill="both", expand=True, padx=10)
@@ -568,8 +651,17 @@ def ask_failure_choice(parent, env_name: str, error: str, script=None) -> str:
     for label, value in failure_choices(script):
         ttk.Button(buttons, text=label, command=lambda v=value: pick(v)).pack(side="left", padx=5)
     if script is not None:
-        ttk.Label(win, text=SKIP_SCRIPT_NOTE, foreground="#555555").pack(pady=(0, 10))
+        ttk.Label(win, text=SKIP_SCRIPT_NOTE, foreground=current_palette(win)["note_fg"]).pack(pady=(0, 10))
     win.protocol("WM_DELETE_WINDOW", lambda: pick(ABORT))
+    win.withdraw()  # dressing runs an idle step: a shown window would appear in the screen corner first
+    dress_window(win)
+    place_over(win, parent)
+    return win
+
+
+def ask_failure_choice(parent, env_name: str, error: str, script=None) -> str:
+    choice = {"value": ABORT}
+    win = failure_window(parent, env_name, error, script, choice)
     win.grab_set()
     win.wait_window()
     return choice["value"]
@@ -611,12 +703,11 @@ def add_folder_choices() -> list[tuple[str, str | None]]:
     return [("Replace the list", REPLACE_LIST), ("Add to the list", ADD_TO_LIST), ("Cancel", None)]
 
 
-def ask_add_folder(parent, count: int, folder: str) -> str | None:
-    """Add folder on a non-empty Multi-script list: REPLACE_LIST, ADD_TO_LIST or None (Cancel / window closed)."""
+def add_folder_window(parent, count: int, folder: str, choice: dict) -> tk.Toplevel:
+    """The Add folder question, centred over `parent` (the Multi-script list); the answer goes to choice["value"]."""
     win = tk.Toplevel(parent)
     win.title("Add folder")
-    win.transient(parent)
-    choice: dict[str, str | None] = {"value": None}
+    win.transient(parent.winfo_toplevel())
     scripts = "1 script" if count == 1 else f"{count} scripts"
     ttk.Label(win, text=f"The list has {scripts}. Add the .sql files of\n{folder}:", justify="left").pack(
         anchor="w", padx=10, pady=(10, 4))
@@ -631,6 +722,16 @@ def ask_add_folder(parent, count: int, folder: str) -> str | None:
         ttk.Button(buttons, text=label, command=lambda v=value: pick(v)).pack(side="left", padx=5)
     win.protocol("WM_DELETE_WINDOW", lambda: pick(None))
     win.bind("<Escape>", lambda e: pick(None))
+    win.withdraw()  # dressing runs an idle step: a shown window would appear in the screen corner first
+    dress_window(win)
+    place_over(win, parent)
+    return win
+
+
+def ask_add_folder(parent, count: int, folder: str) -> str | None:
+    """Add folder on a non-empty Multi-script list: REPLACE_LIST, ADD_TO_LIST or None (Cancel / window closed)."""
+    choice: dict[str, str | None] = {"value": None}
+    win = add_folder_window(parent, count, folder, choice)
     win.grab_set()
     win.wait_window()
     return choice["value"]

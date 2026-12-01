@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import tkinter as tk
 from pathlib import Path
-from tkinter import messagebox
+from ui import messages as messagebox  # themed, same API
 
 from config import ConfigStore
 import engines
 import platforms
 from engines.postgresql import available as postgres_available
 from sql_runner import startup_problems
+from ui import theme
 from ui.main_window import MainWindow, log_folder_of
 from version import APP_VERSION
 
@@ -61,6 +62,7 @@ def first_start_message(config, log_folder: Path, system_name: str | None = None
 def main() -> None:
     set_taskbar_identity()
     root = tk.Tk()
+    theme.load_themes(root)  # before any window is built
     root.title(APP_TITLE)
     set_app_icon(root, APP_DIR)
     root.geometry("1280x860")

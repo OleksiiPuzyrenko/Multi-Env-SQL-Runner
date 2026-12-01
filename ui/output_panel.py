@@ -26,15 +26,19 @@ from sql_runner import (
 )
 from result_places import ResultPlacer
 import platforms
-from ui.fonts import mono
+from ui.fonts import mono, mono_font, zoomable
+from ui.outlines import tab_element
 from ui.text_menu import add_copy_menu
+from ui.theme import style_menu, current_palette, on_theme_change, style_text
 from ui.results_navigator import ResultGrid, ResultsNavigator  # noqa: F401  (ResultGrid kept importable from here)
 
 STATUS_ICONS = {OK: "✔", FAILED: "✖", SKIPPED: "↷", CANCELLED: "■", NOT_RUN: "—", RUNNING: "▶"}
 
 CLOSABLE_STYLE = "Closable.TNotebook"
 _CLOSE_ELEMENT = "mesr_close"
-_CLOSE_IMAGES: dict[str, list[tk.PhotoImage]] = {}  # per Tk application; the style element refers to them by name
+# Per Tk application and ttk theme: a ttk element and layout belong to the theme they were made in, so each theme
+# (light, dark, vista without sv-ttk) gets its own; the style element refers to the images by name.
+_CLOSE_IMAGES: dict[tuple[str, str], list[tk.PhotoImage]] = {}
 
 
 def _cross_image(master, color: str, size: int = 12, gap: int = 4) -> tk.PhotoImage:
@@ -49,20 +53,21 @@ def _cross_image(master, color: str, size: int = 12, gap: int = 4) -> tk.PhotoIm
 
 
 def closable_notebook_style(widget) -> str:
-    """A Notebook style whose tabs show a ✕ after the label. Created once per Tk application."""
+    """A Notebook style whose tabs show a ✕ after the label. Made once per Tk application and ttk theme."""
     root = widget.winfo_toplevel().nametowidget(".")
-    key = str(root.tk)
+    style = ttk.Style(root)
+    key = (str(root.tk), style.theme_use())
     if key not in _CLOSE_IMAGES:
         # Tk marks the whole tab "active" on hover, so: grey, darker on a hovered tab, red while pressed.
-        images = [_cross_image(root, "#909090"), _cross_image(root, "#303030"), _cross_image(root, "#c42b1c")]
+        colours = current_palette(root)
+        images = [_cross_image(root, colours[c]) for c in ("cross_idle", "cross_hover", "cross_pressed")]
         _CLOSE_IMAGES[key] = images
-        style = ttk.Style(root)
         style.element_create(_CLOSE_ELEMENT, "image", images[0],
                              ("active", "pressed", "!disabled", images[2]),
                              ("active", "!disabled", images[1]),
                              border=6, sticky="")
         style.layout(f"{CLOSABLE_STYLE}.Tab", [
-            ("Notebook.tab", {"sticky": "nswe", "children": [
+            (tab_element(root), {"sticky": "nswe", "children": [
                 ("Notebook.padding", {"side": "top", "sticky": "nswe", "children": [
                     ("Notebook.focus", {"side": "top", "sticky": "nswe", "children": [
                         ("Notebook.label", {"side": "left", "sticky": ""}),
@@ -94,10 +99,13 @@ class EnvTab(ttk.Frame):
         inner.pack(fill="both", expand=True)
 
         messages_frame = ttk.Frame(inner)
-        self.messages = tk.Text(messages_frame, wrap="word", state="disabled", font=mono(self))
+        self.messages = tk.Text(messages_frame, wrap="word", state="disabled", font=mono_font(self),
+                                width=1, height=1)  # sized by the layout, not by the font
+        zoomable(self.messages)
         scroll = ttk.Scrollbar(messages_frame, orient="vertical", command=self.messages.yview)
         self.messages.configure(yscrollcommand=scroll.set)
-        self.messages.tag_configure("error", foreground="#c00000")
+        on_theme_change(self.messages, lambda colours: (
+            style_text(self.messages, colours), self.messages.tag_configure("error", foreground=colours["error_fg"])))
         add_copy_menu(self.messages)
         self.messages.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
@@ -152,6 +160,8 @@ class OutputPanel(ttk.Frame):
         self.status = ttk.Label(bar, text="", anchor="w", font=mono(self))
         self.status.pack(side="left", fill="x", expand=True)
         self.tabs = ttk.Notebook(self, style=closable_notebook_style(self))
+        # After a switch the new ttk theme needs its own ✕ element and tab layout.
+        on_theme_change(self.tabs, lambda colours: closable_notebook_style(self))
         self.tabs.pack(fill="both", expand=True)
         self._pressed_close: int | None = None  # index of the tab whose ✕ is held down
         self.tabs.bind("<ButtonPress-1>", self._on_close_press, add=True)
@@ -161,6 +171,7 @@ class OutputPanel(ttk.Frame):
         for button in platforms.right_buttons():
             self.tabs.bind(button, self._on_right_click)
         self._menu = tk.Menu(self, tearoff=False)
+        on_theme_change(self._menu, lambda colours, menu=self._menu: style_menu(menu, colours))
         self._env_tabs: dict[str, EnvTab] = {}
         self._rows: dict[str, list] = {}
         self._progress: dict[str, tuple[int, int]] = {}  # Multi-script mode: env -> (script number, total)

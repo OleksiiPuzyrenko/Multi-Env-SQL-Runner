@@ -2,6 +2,7 @@
 so tests on one system also check the others. Nothing else in the app looks at sys.platform."""
 from __future__ import annotations
 
+import contextlib
 import os
 import subprocess
 import sys
@@ -196,3 +197,97 @@ def lock_symbol(system_name: str | None = None) -> str:
 
 def about_label(system_name: str | None = None) -> str:
     return "ⓘ About" if resolve(system_name) == WINDOWS else "About"
+
+
+_PERSONALIZE_KEY = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+
+
+def _read_apps_use_light_theme() -> int:
+    import winreg
+
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _PERSONALIZE_KEY) as key:
+        return int(winreg.QueryValueEx(key, "AppsUseLightTheme")[0])
+
+
+def windows_dark_mode(system_name: str | None = None, read=None) -> bool | None:
+    """True when Windows apps use the dark mode, False for light; None outside Windows or when it cannot be read."""
+    if resolve(system_name) != WINDOWS:
+        return None
+    try:
+        return (read or _read_apps_use_light_theme)() == 0
+    except (OSError, ImportError, ValueError):
+        return None
+
+
+_DWMWA_USE_IMMERSIVE_DARK_MODE = 20
+_DWMWA_USE_IMMERSIVE_DARK_MODE_OLD = 19  # Windows 10 before 20H1
+
+
+def _dwm_set(hwnd: int, attribute: int, value: int) -> int:
+    import ctypes
+
+    flag = ctypes.c_int(value)
+    return ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, attribute, ctypes.byref(flag), ctypes.sizeof(flag))
+
+
+def _parent_hwnd(hwnd: int) -> int:
+    import ctypes
+
+    return ctypes.windll.user32.GetParent(hwnd) or hwnd
+
+
+def set_dark_title_bar(window, dark: bool, system_name: str | None = None, dwm=None, parent=None) -> bool:
+    """Make a window's title bar dark (or light again) on Windows 10 / 11. False elsewhere or when refused."""
+    if resolve(system_name) != WINDOWS:
+        return False
+    dwm, parent = dwm or _dwm_set, parent or _parent_hwnd
+    try:
+        hwnd = parent(window.winfo_id())  # Tk's frame window: the title bar belongs to its parent
+        for attribute in (_DWMWA_USE_IMMERSIVE_DARK_MODE, _DWMWA_USE_IMMERSIVE_DARK_MODE_OLD):
+            if dwm(hwnd, attribute, int(dark)) == 0:
+                return True
+    except (OSError, AttributeError):
+        pass
+    return False
+
+
+_WM_SETREDRAW = 0x000B
+_RDW_REPAINT = 0x0001 | 0x0004 | 0x0080 | 0x0100  # invalidate, erase, all children, now
+
+
+def _send_redraw(hwnd: int, on: bool) -> None:
+    import ctypes
+
+    ctypes.windll.user32.SendMessageW(hwnd, _WM_SETREDRAW, int(on), 0)
+
+
+def _repaint(hwnd: int) -> None:
+    import ctypes
+
+    ctypes.windll.user32.RedrawWindow(hwnd, None, None, _RDW_REPAINT)
+
+
+@contextlib.contextmanager
+def redraw_held(widget, system_name: str | None = None, send=None, repaint=None):
+    """Windows: keep `widget`'s area as it is on screen while its content is changed and laid out, then show
+    the result in one go. Tk draws every widget as a window of its own, so a view rebuilt in sight is seen
+    emptying and then filling in piece by piece. Elsewhere: no change."""
+    if resolve(system_name) != WINDOWS:
+        yield
+        return
+    send, repaint = send or _send_redraw, repaint or _repaint
+    try:
+        hwnd = widget.winfo_id()
+        send(hwnd, False)
+    except (OSError, AttributeError):
+        yield
+        return
+    try:
+        yield
+        widget.update_idletasks()
+    finally:
+        try:
+            send(hwnd, True)
+            repaint(hwnd)
+        except (OSError, AttributeError):
+            pass

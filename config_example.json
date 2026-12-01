@@ -5,6 +5,7 @@
   "last_script_folder": "C:\\",
   "query_timeout_sec": 0,
   "grid_row_limit": 100,
+  "editor_font_size": 10,
   "environments": [
     {"name": "DEV",  "server": "dev-sql01",  "database": "AppDb", "confirm": false},
     {"name": "QA",   "server": "qa-sql01",   "database": "AppDb", "confirm": false},

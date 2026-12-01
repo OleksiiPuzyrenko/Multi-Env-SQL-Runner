@@ -3,15 +3,17 @@ from __future__ import annotations
 
 import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, ttk
+from ui import messages as messagebox  # themed, same API
 from typing import Callable
 
 from script_doc import ScriptDoc, ScriptReadError
 from ui.dialogs import ask_save_changes
 from ui.find_bar import FindBar
-from ui.fonts import mono
+from ui.fonts import mono_font, zoomable
 from ui.highlight import Highlighter
 from ui.text_menu import add_edit_menu
+from ui.theme import on_theme_change, style_text
 
 SQL_FILETYPES = [("SQL scripts", "*.sql"), ("All files", "*.*")]
 
@@ -45,10 +47,13 @@ class ScriptEditor(ttk.Frame):
         body = ttk.Frame(self)
         body.pack(fill="both", expand=True, pady=(4, 0))
         self.gutter = tk.Text(
-            body, width=5, padx=4, takefocus=0, borderwidth=0, background="#f0f0f0",
-            foreground="#808080", state="disabled", font=mono(self), wrap="none",
+            body, width=5, height=1, padx=4, takefocus=0, borderwidth=0, background="#f0f0f0",
+            foreground="#808080", state="disabled", font=mono_font(self), wrap="none",
         )
-        self.text = tk.Text(body, undo=True, wrap="none", font=mono(self))
+        # width / height 1: the layout gives the size; asked in characters, a bigger font would push the
+        # controls around (Ctrl+wheel)
+        self.text = tk.Text(body, undo=True, wrap="none", font=mono_font(self), width=1, height=1)
+        zoomable(self.text)
         yscroll = ttk.Scrollbar(body, orient="vertical", command=self._yview)
         xscroll = ttk.Scrollbar(body, orient="horizontal", command=self.text.xview)
         self.text.configure(
@@ -67,6 +72,8 @@ class ScriptEditor(ttk.Frame):
         body.columnconfigure(1, weight=1)
         add_edit_menu(self.text, lambda: str(self.text.cget("state")) == "normal", self.find_bar)
 
+        on_theme_change(self.text, lambda colours: (style_text(self.text, colours),
+                                                    style_text(self.gutter, colours, gutter=True)))
         self.highlighter = Highlighter(self.text, engine)  # the engine picks the keyword list
         self.text.bind("<<Modified>>", self._on_modified)
         self._refresh()

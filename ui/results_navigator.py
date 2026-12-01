@@ -4,7 +4,8 @@ from __future__ import annotations
 import tkinter as tk
 import tkinter.font as tkfont
 from dataclasses import replace
-from tkinter import messagebox, ttk
+from tkinter import ttk
+from ui import messages as messagebox  # themed, same API
 
 from tksheet import Sheet
 
@@ -13,7 +14,8 @@ import result_copy
 from result_places import Group, ResultPlace, places_found, rows_text
 from sql_runner import ResultSetEvent, column_labels, format_cell
 from ui.scrolling import scrolled_tree
-from ui.fonts import mono
+from ui.fonts import mono_font, zoomable
+from ui.theme import current_mode, on_theme_change, style_menu, style_text
 from ui.text_menu import add_copy_menu
 
 FILTER_DELAY_MS = 200
@@ -43,9 +45,7 @@ class ResultGrid(ttk.Frame):
             show_top_left=True,
             default_column_width=120,
         )
-        # tksheet's default fill is too pale to see which cells are selected.
-        self.sheet.set_options(table_selected_cells_bg=SELECTED_BG, table_selected_rows_bg=SELECTED_BG,
-                               table_selected_columns_bg=SELECTED_BG)
+        on_theme_change(self.sheet, self._apply_theme)
         # Read-only: no editing, cut, paste, delete or tksheet's own menu; copying is ours (any keyboard layout).
         self.sheet.enable_bindings(
             "single_select", "drag_select", "ctrl_select", "select_all", "column_select", "row_select",
@@ -62,6 +62,7 @@ class ResultGrid(ttk.Frame):
         self.rowconfigure(0, weight=1)
         self.columnconfigure(0, weight=1)
         self.menu = tk.Menu(self, tearoff=False)
+        on_theme_change(self.menu, lambda colours, menu=self.menu: style_menu(menu, colours))
         for widget in (self.sheet.MT, self.sheet.CH, self.sheet.RI):  # table, column headers, row numbers
             widget.bind(platforms.modifier_binding(), self._on_control_key, add="+")
         for button in platforms.right_buttons():
@@ -93,6 +94,18 @@ class ResultGrid(ttk.Frame):
         if len(rows) <= 1 and len(columns) <= 1:
             return list(self._shown)
         return [self._shown[r] for r in rows]
+
+    def _apply_theme(self, colours: dict[str, str]) -> None:
+        """tksheet's own dark or default theme, then our selection colour (tksheet's default fill is too pale to
+        see which cells are selected)."""
+        dark = current_mode(self) == "dark"
+        self.sheet.change_theme("dark" if dark else "light blue", redraw=False)
+        selected = colours["cell_selected_bg"]
+        self.sheet.set_options(table_selected_cells_bg=selected, table_selected_rows_bg=selected,
+                               table_selected_columns_bg=selected)
+        if dark:  # tksheet's dark is near-black: match the editor and the line-number gutter
+            self.sheet.set_options(table_bg=colours["text_bg"], header_bg=colours["gutter_bg"],
+                                   index_bg=colours["gutter_bg"], top_left_bg=colours["gutter_bg"])
 
     def copy_selection(self, headers: bool = False) -> None:
         columns, rows = self._box()
@@ -201,7 +214,10 @@ class ResultsNavigator(ttk.Frame):
         self._grid_host.pack(fill="both", expand=True)
         panes.add(right, weight=1)
 
-        self.messages_view = tk.Text(self._grid_host, wrap="word", state="disabled", font=mono(self))
+        self.messages_view = tk.Text(self._grid_host, wrap="word", state="disabled", font=mono_font(self),
+                                     width=1, height=1)  # sized by the layout, not by the font
+        zoomable(self.messages_view)
+        on_theme_change(self.messages_view, lambda colours: style_text(self.messages_view, colours))
         add_copy_menu(self.messages_view)
 
         self.current_grid: ResultGrid | None = None

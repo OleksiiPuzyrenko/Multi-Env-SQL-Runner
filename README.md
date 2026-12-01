@@ -36,7 +36,7 @@ Linux was checked live in WSL (Ubuntu 24.04). macOS was not run on a real Mac ye
 **Windows**
 
 1. Install Python 3.10+ and the Microsoft ODBC Driver 17 or 18 for SQL Server.
-2. `pip install -r requirements.txt`. Run it again after you update the app: a new version can need a new package (1.3.0 added `tksheet` for the result grids).
+2. `pip install -r requirements.txt`. Run it again after you update the app: a new version can need a new package (1.3.0 added `tksheet` for the result grids, 2.0.0 added `sv-ttk` for the themes).
 3. Start the app: `run.bat` (or `python multi_env_sql_runner.py`). For a desktop shortcut, point it to `run.bat` and give it the icon `multi_env_sql_runner.ico`.
 
 **macOS**
@@ -219,13 +219,16 @@ This was not tested live. It is off by default; with it off, the environment edi
 
 **Window**
 
-- The window size, position, maximized state and both splitters are saved to `config.json` on exit and restored on the next start.
+- The window size, position, maximized state and the splitters are saved to `config.json` on exit and restored on the next start: the one above the output, and per tab the one between the environment list and the script, and the one between the Multi-script list and its preview (`window.tab_sashes`). A tab you did not open keeps the positions saved before.
+- Splitters show as a pale line along the whole border, with a brighter dash in the middle to drag. A drag moves them about 30 times a second, so the panes keep up with the mouse; where you let go is where they stay.
+- If `config.json` was edited outside Messi and not picked up yet, closing takes that edit first and adds the window sizes to it.
 - So are the column widths of the environment list and the Multi-script list, per tab (`window.column_widths`). Columns keep the width you give them: a wide window leaves space on the right, a narrow one scrolls sideways. A column cannot be made narrower than its starting width.
 
 **Config and logs**
 
 - **⚙ Edit config** (bottom right) opens `config.json` in the editor Windows uses for `.json` files. Save the file and come back to the app window: the changes are picked up at once. If the file has a JSON error, the app says where, keeps the previous settings and does not write to the file until you fix it. The button is disabled during a run; an edit made during a run is picked up when the run ends.
 - **📂 Logs** opens the log folder in Explorer (created if missing).
+- **Font size** of the editor, the Multi-script preview and Messages: **Ctrl+wheel**, **Ctrl+=** / **Ctrl+−**, **Ctrl+0** for the default, in any of them (Cmd on macOS). It is saved as `editor_font_size` in `config.json` (default `10`, from `6` to `32`); an edit there applies when you come back to the window.
 - File dialogs remember four folders: on each tab, one for the editor (**Open…**, **Save as…**) and one for the Multi-script list (**Add files…**, **Add folder…**). They are kept in `last_folders` in `config.json`. Until a dialog has a folder of its own, it starts in `last_script_folder`.
 
 **Output**
@@ -234,6 +237,14 @@ This was not tested live. It is off by default; with it off, the environment edi
 - **Results** lists every result set in a tree on the left and shows the chosen one on the right. The tree groups results by script (`#2 02_data.sql`) in Multi-script mode. A single script glued from several files is grouped by its source files (the `-- Folder/….sql` comment lines that deploy-script generators write between them); any other script is grouped by batch (`batch 8 · line 40`). Each result shows its row count. The line above the grid says where it came from: `#2 02_data.sql · batch 8 · Result 1`.
 - The **filter** above the tree finds a database object name or a comment you use as an anchor (for example `Orders`). It looks in each group's name, its SQL text and its messages. The label then shows where it matched: `#5 0005-….sql · SQL, messages`. While you filter, groups that returned no result set (scripts, glued files or batches) are listed too, marked `(no results)`; select one to see its messages. The filter does not search the data in the results. To find a value there, search the run's CSV files in the log folder (**Logs**, bottom right, opens it), for example with Windows search in that folder or `findstr /s /i "Orders" "<log folder>\<run folder>\*.csv"` (or `grep -ri` on macOS and Linux).
 - **Rows in Results** limits the rows shown per grid (default 100). The run log always has every row.
+- **Theme** (bottom right, next to About / Edit config / Logs):
+  - **System** (the default) follows Windows' app mode (Settings → Personalisation → Colours): Dark or Light, and follows a change when you come back to Messi; on macOS and Linux it means Light.
+  - **Light** and **Dark**: the Windows 11-style Sun Valley theme (`sv-ttk`), light or dark grey.
+  - **Slate**: like SSMS — a blue-grey frame (`#1b2a3a`) around near-black windows with content (`#1e1e1e`).
+  - **Custom**: your colours. The first time you pick it, Messi writes Slate's colours into `config.json` under `custom_theme`; change any of them (**Edit config**, save, come back to Messi) — for example `"custom_theme": {"frame_bg": "#0f2b48", "content_bg": "#1e1e1e", "sql_keyword": "#569CD6", ...}`. The main colours: `frame_bg` (the frame, tab strips, bars), `content_bg` (lists), `text_bg` / `text_fg` (editor, Messages, grid cells), `gutter_bg` / `gutter_fg` (line numbers, grid headers), `sql_keyword` / `sql_comment` / `sql_string` / `sql_sysvar`, `match_bg` / `current_bg` / `found_bg` (search), `error_fg`, `protected_fg`, `menu_*`; buttons and fields: `button_bg` / `button_hover_bg` / `button_pressed_bg`, `button_border`, `field_bg` / `field_border`, `accent` (the default button's and the focused field's border, the selected tab's bar); tabs: `tab_bg` / `tab_hover_bg` / `tab_selected_bg`. A role missing from your `custom_theme` (for example one added in a later version) takes Slate's colour. A value that is not `#rrggbb` is ignored with a warning.
+  - In every theme buttons and input fields have a visible rounded border (the default button of a question and the field with the cursor in the accent colour), and the selected tab — engine tabs, Messages / Results, result sets — is marked with its own background and an accent bar along its bottom edge.
+  - The choice is saved in `config.json` (`"theme": "system" | "light" | "dark" | "slate" | "custom"`) and applies at once. In the dark themes the editor, Messages, grids, highlights, menus, questions and messages are dark too, and on Windows the title bar is dark. A right-click menu keeps a thin light border and greyed items keep Windows' own look: Windows draws those. File dialogs (Open, Save as, Add files, Add folder) are Windows' own.
+  - Without the `sv-ttk` package (for example after copying a new version without `pip install -r requirements.txt`) Messi still starts, with the old look; the Theme box is off and the status line says `pip install sv-ttk`.
 - **Selecting and copying in a result grid**, as in SSMS.
   - **Selecting:**
     - click a cell, or drag over a box of cells;

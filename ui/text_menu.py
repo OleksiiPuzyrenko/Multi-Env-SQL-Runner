@@ -6,6 +6,7 @@ import tkinter as tk
 from typing import TYPE_CHECKING, Callable
 
 import platforms
+from ui.theme import current_palette, style_menu
 
 if TYPE_CHECKING:
     from ui.find_bar import FindBar
@@ -16,6 +17,7 @@ def build_copy_menu(text: tk.Text) -> tk.Menu:
     menu = getattr(text, "_copy_menu", None)
     if menu is None:
         menu = text._copy_menu = tk.Menu(text, tearoff=False)
+    style_menu(menu, current_palette(text))
     menu.delete(0, "end")
     menu.add_command(label="Copy", accelerator=platforms.shortcut_label("Ctrl+C"), command=lambda: _copy(text),
                      state="normal" if text.tag_ranges("sel") else "disabled")
@@ -46,6 +48,7 @@ def build_edit_menu(text: tk.Text, can_edit: Callable[[], bool], find_bar: FindB
     menu = getattr(text, "_edit_menu", None)
     if menu is None:
         menu = text._edit_menu = tk.Menu(text, tearoff=False)
+    style_menu(menu, current_palette(text))
     menu.delete(0, "end")
     selected = bool(text.tag_ranges("sel"))
     editable = can_edit()

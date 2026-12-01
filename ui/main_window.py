@@ -8,9 +8,11 @@ from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 import tkinter as tk
-from tkinter import font as tkfont, messagebox, ttk
+from tkinter import font as tkfont, ttk
+from ui import messages as messagebox  # themed, same API
 
 from config import (
+    custom_theme_problems,
     GEOMETRY_RE,
     GRID_ROW_LIMIT_MAX,
     GRID_ROW_LIMIT_MIN,
@@ -25,6 +27,10 @@ from credentials import CredentialStore, default_backend, make_connect
 from run_controller import ABORT, PromptBridge, PromptRequest, RunController
 import platforms
 from platforms import is_maximized, set_maximized
+from ui import fonts
+from ui.sashes import throttle_drag
+from ui.placement import desktop_bounds
+from ui.theme import SLATE, apply_theme, current_theme, dress_window, on_theme_change, resolve_theme, themes_usable
 from run_log import RunLog
 from sql_runner import ResultSetEvent
 from script_package import PackageError, ScriptItem, foreign_files, liquibase_problems, load_package
@@ -34,12 +40,13 @@ from engines import get_engine, open_connection
 from engines.postgresql import MODE_TEXT, ScriptError
 
 PG_MODE_LABELS = {"whole": "Whole script", "statement": "Statement by statement"}
+THEME_LABELS = {"system": "System", "light": "Light", "dark": "Dark", "slate": "Slate", "custom": "Custom"}
 MULTI_MODE_NOTE = "(default for files without -- mesr:)"
 from ui.dialogs import ask_failure_choice, ask_password, confirm_protected, confirm_run, show_about
 from ui.connection_test import ConnectionTester
 from engines import ENGINE_LABELS
 from ui.engine_tab import EngineTab
-from ui.env_panel import EnvPanel, engine_icons
+from ui.env_panel import NOT_SAVED, EnvPanel, engine_icons
 from ui.icons import icon_button
 from ui.scrolling import apply_column_widths, column_widths
 from ui.output_panel import OutputPanel
@@ -54,7 +61,11 @@ POLL_MS = 50
 CLOSE_TIMEOUT_MS = 10_000
 _DONE = object()
 MIN_VISIBLE = 100  # px of the window that must stay on screen to keep a saved position
+SETTLE_MS = 1500  # after start, the window has its final size (geometry, maximize, first layout)
 MIN_SASH = 50  # a saved splitter closer to the edge than this is treated as "not saved"
+
+
+DEFAULT_GEOMETRY = "1400x900"  # the first start (no size saved yet)
 
 
 def fit_geometry(geometry: str, screen: tuple[int, int, int, int]) -> str:
@@ -72,20 +83,6 @@ def fit_geometry(geometry: str, screen: tuple[int, int, int, int]) -> str:
         and top <= y <= top + height - MIN_VISIBLE
     )
     return f"{w}x{h}+{x}+{y}" if visible else f"{w}x{h}"
-
-
-def desktop_bounds(root) -> tuple[int, int, int, int]:
-    """All monitors on Windows (virtual screen); the primary screen elsewhere."""
-    try:
-        import ctypes
-
-        metrics = ctypes.windll.user32.GetSystemMetrics
-        bounds = (metrics(76), metrics(77), metrics(78), metrics(79))
-        if bounds[2] > 0 and bounds[3] > 0:
-            return bounds
-    except (AttributeError, OSError):
-        pass
-    return 0, 0, root.winfo_screenwidth(), root.winfo_screenheight()
 
 
 def log_folder_of(config, app_dir: Path) -> Path:
@@ -106,6 +103,13 @@ class MainWindow:
     def __init__(self, root: tk.Tk, store: ConfigStore, app_dir: Path):
         self.root = root
         self.store = store
+        # The theme before any widget is laid out: a switch afterwards re-measures everything (and on Linux moved
+        # a just-restored splitter by a pixel); the window also does not flash light before turning dark.
+        apply_theme(root, resolve_theme(store.config.theme, platforms.windows_dark_mode()),
+                    store.config.custom_theme)
+        throttle_drag(root)
+        fonts.set_size(root, store.config.editor_font_size)  # before the editors are made
+        fonts.size_listeners(root)[:] = [self._font_size_zoomed]
         self.credentials = CredentialStore(default_backend())
         self.app_dir = Path(app_dir)
         self.ui_queue: queue.Queue = queue.Queue()
@@ -125,6 +129,11 @@ class MainWindow:
         self.edit_config_btn.pack(side="right", padx=2, pady=2)
         self.about_btn = ttk.Button(status_bar, text=platforms.about_label(), command=lambda: show_about(self.root))
         self.about_btn.pack(side="right", padx=2, pady=2)
+        self.theme_box = ttk.Combobox(status_bar, values=list(THEME_LABELS.values()), state="readonly", width=8)
+        self.theme_box.pack(side="right", padx=(2, 8), pady=2)
+        self.theme_box.bind("<<ComboboxSelected>>", lambda e: self.set_theme_choice(
+            next(k for k, v in THEME_LABELS.items() if v == self.theme_box.get())))
+        ttk.Label(status_bar, text="Theme:").pack(side="right", padx=(8, 2))
         status_font = tkfont.nametofont("TkDefaultFont", root=root).copy()
         status_font.configure(weight="bold")
         ttk.Label(status_bar, textvariable=self.status_var, anchor="w", relief="sunken", font=status_font).pack(
@@ -178,7 +187,8 @@ class MainWindow:
         )
         self.pg_mode_box.pack(side="left")
         self.pg_mode_box.bind("<<ComboboxSelected>>", lambda e: self._pg_mode_picked())
-        self.pg_mode_note = ttk.Label(self.pg_mode_frame, text="", foreground="#555555")
+        self.pg_mode_note = ttk.Label(self.pg_mode_frame, text="")
+        on_theme_change(self.pg_mode_note, lambda colours: self.pg_mode_note.configure(foreground=colours["note_fg"]))
         self.pg_mode_note.pack(side="left", padx=4)
         self.row_limit_spin.bind("<FocusOut>", lambda e: self._commit_row_limit())
         self.row_limit_spin.bind("<Return>", lambda e: self._commit_row_limit())
@@ -194,10 +204,12 @@ class MainWindow:
         self._tab_changed()
 
         root.protocol("WM_DELETE_WINDOW", self.on_close)
-        root.bind("<FocusIn>", lambda e: self.check_config_changed(), add="+")
+        root.bind("<FocusIn>", lambda e: (self.check_config_changed(), self.refresh_system_theme()), add="+")
         self._poll_id = root.after(POLL_MS, self._poll)
         self._restore_window()
         self._restore_column_widths()
+        dress_window(root)
+        self._show_theme_choice()
 
     # --- window size and splitters ----------------------------------------------
     def _column_trees(self):
@@ -213,7 +225,9 @@ class MainWindow:
 
     def _restore_window(self) -> None:
         state = self.store.config.window
-        geometry = fit_geometry(state.geometry, desktop_bounds(self.root))
+        # No saved size: a default one. The editors ask for no size of their own (so a bigger font does not move
+        # the controls), and the smallest window that fits them would be cramped.
+        geometry = fit_geometry(state.geometry or DEFAULT_GEOMETRY, desktop_bounds(self.root))
         if geometry:
             self.root.geometry(geometry)
         if state.maximized:
@@ -221,24 +235,81 @@ class MainWindow:
         # Sash positions only stick once the panes have their real size, so wait for it.
         self._sashes_restored = False
         self.outer.bind("<Configure>", self._on_outer_configure, add="+")
-        # Each tab's splitter gets its real width only when that tab is first laid out (or first shown).
+        # Each tab's splitters get their real width only when first laid out (or first shown).
         self._tab_sash_restored: set[str] = set()
+        self._list_sash_restored: set[str] = set()
+        self._tab_sash_applied: set[str] = set()  # the tab's own splitter is in place
+        # Until the window has its final size a pane narrower than its saved splitter waits for more width; after
+        # that, the saved position is clamped into the pane (so it is placed, and the user's drags are saved).
+        self._sashes_settled = False
+        self._settle_id = self.root.after(SETTLE_MS, self.settle_sashes)
         for engine, tab in self.tabs.items():
             tab.paned.bind("<Configure>", lambda e, eng=engine: self._on_tab_configure(eng, e), add="+")
+            tab.script_list.paned.bind("<Configure>", lambda e, eng=engine: self._on_list_configure(eng, e),
+                                       add="+")
 
     def _on_outer_configure(self, event) -> None:
         if not self._sashes_restored and event.height > MIN_SASH * 2:
             self._sashes_restored = True
             self.root.after_idle(self.restore_sashes)
 
-    def _on_tab_configure(self, engine: str, event) -> None:
-        position = self.store.config.window.sash_top
-        if engine in self._tab_sash_restored or event.width <= MIN_SASH * 2:
+    def _saved_sash(self, engine: str, name: str) -> int | None:
+        state = self.store.config.window
+        fallback = state.sash_top if name == "top" else None  # older configs keep one splitter for all tabs
+        return state.tab_sashes.get(engine, {}).get(name, fallback)
+
+    def _restore_once(self, done: set[str], engine: str, pane, name: str, width: int, then=None) -> None:
+        if engine in done or width <= MIN_SASH * 2:
             return
-        self._tab_sash_restored.add(engine)
-        if position is not None and position >= MIN_SASH:
-            pane = self.tabs[engine].paned
-            self.root.after_idle(lambda: pane.sashpos(0, position) if pane.winfo_exists() else None)
+        position = self._saved_sash(engine, name)
+        if position is not None and position >= MIN_SASH and width < position + MIN_SASH:
+            if not self._sashes_settled:
+                return  # still being laid out narrower than it was: wait for its real width
+            position = width - MIN_SASH  # saved on a wider screen: as far as this window allows
+        done.add(engine)
+
+        def apply() -> None:
+            if not pane.winfo_exists():
+                return
+            if position is not None and position >= MIN_SASH:
+                pane.sashpos(0, position)
+            if then is not None:
+                then()
+
+        self.root.after_idle(apply)
+
+    def settle_sashes(self) -> None:
+        """The window has its final size: place the splitters still waiting for a width they will not get."""
+        if self._destroyed:
+            return
+        self._sashes_settled = True
+        for engine, tab in self.tabs.items():
+            width = tab.paned.winfo_width()
+            if engine not in self._tab_sash_restored:
+                self._restore_once(self._tab_sash_restored, engine, tab.paned, "top", width,
+                                   then=lambda e=engine: self._tab_sash_placed(e))
+            elif engine in self._tab_sash_applied:
+                self._place_list_sash(engine, tab.script_list.paned.winfo_width())
+
+    def _on_tab_configure(self, engine: str, event) -> None:
+        self._restore_once(self._tab_sash_restored, engine, self.tabs[engine].paned, "top", event.width,
+                           then=lambda: self._tab_sash_placed(engine))
+
+    def _tab_sash_placed(self, engine: str) -> None:
+        # The tab's splitter resizes the script list, and a resize moves the list's own splitter: place that
+        # one only now, at the list's final width.
+        pane = self.tabs[engine].script_list.paned
+        pane.update_idletasks()  # passes through the in-between widths (each a Configure): not final yet
+        self._tab_sash_applied.add(engine)
+        self._place_list_sash(engine, pane.winfo_width())
+
+    def _on_list_configure(self, engine: str, event) -> None:
+        self._place_list_sash(engine, event.width)
+
+    def _place_list_sash(self, engine: str, width: int) -> None:
+        if engine in self._tab_sash_applied:
+            self._restore_once(self._list_sash_restored, engine, self.tabs[engine].script_list.paned, "list",
+                               width)
 
     # --- engine tabs ------------------------------------------------------------
     def active_tab(self) -> "EngineTab":
@@ -289,7 +360,8 @@ class MainWindow:
 
     def restore_sashes(self) -> None:
         state = self.store.config.window
-        panes = [(self.outer, state.sash_main)] + [(tab.paned, state.sash_top) for tab in self.tabs.values()]
+        panes = [(self.outer, state.sash_main)] + [(tab.paned, self._saved_sash(engine, "top"))
+                                                   for engine, tab in self.tabs.items()]
         for pane, position in panes:
             if position is not None and position >= MIN_SASH:
                 try:
@@ -298,6 +370,10 @@ class MainWindow:
                     pass
 
     def _save_window_state(self) -> None:
+        # config.json edited outside meanwhile (not picked up yet): take that edit, then add the window to it,
+        # rather than losing the window's sizes to the rule that an external edit is never overwritten.
+        if self.store.reload_if_changed() == "error":
+            return
         state = self.store.config.window
         try:
             state.maximized = is_maximized(self.root)
@@ -305,6 +381,12 @@ class MainWindow:
                 state.geometry = self.root.geometry()
             state.sash_main = self.outer.sashpos(0)
             state.sash_top = self.top.sashpos(0)
+            for engine, tab in self.tabs.items():
+                # A splitter never laid out (its tab or list not shown yet) has no real position: keep the saved one.
+                for name, pane, done in (("top", tab.paned, self._tab_sash_restored),
+                                         ("list", tab.script_list.paned, self._list_sash_restored)):
+                    if engine in done:
+                        state.tab_sashes.setdefault(engine, {})[name] = pane.sashpos(0)
             if engines.POSTGRES_ENABLED:  # with one tab, keep the saved choice for when PostgreSQL is back
                 state.active_tab = self.active_tab().engine
             for name, tree in self._column_trees():
@@ -339,6 +421,11 @@ class MainWindow:
             return
         self.set_status("Edit config.json and save it; the changes are picked up when you come back to this window")
 
+    def _font_size_zoomed(self, size: int) -> None:
+        """Ctrl+wheel / Ctrl+= / Ctrl+- / Ctrl+0 in an editor: kept for the next start."""
+        self.store.config.editor_font_size = size
+        self.set_status(f"Editor font size {size}" if self.store.save() else NOT_SAVED)
+
     def check_config_changed(self) -> None:
         """Pick up an external edit of config.json (not while a run is going)."""
         if self.controller is not None or self._destroyed:
@@ -351,6 +438,8 @@ class MainWindow:
             self._update_mode_visibility()
             self._sync_mode_from_script()  # the PostgreSQL tab may have switched between editor and list
             self.row_limit_var.set(str(self.store.config.grid_row_limit))
+            fonts.set_size(self.root, self.store.config.editor_font_size)
+            self._apply_saved_theme()
             warnings = "; ".join(self.store.warnings)
             self.set_status("config.json reloaded" + (f" ({warnings})" if warnings else ""))
         elif outcome == "error":
@@ -360,6 +449,48 @@ class MainWindow:
                 f"{self.store.error}\n\nThe previous settings stay in use. Fix the file and save it again.",
                 parent=self.root,
             )
+
+    # --- theme ----------------------------------------------------------------------
+    def _apply_saved_theme(self) -> None:
+        """The saved choice: System follows Windows (light elsewhere); without sv-ttk the look stays as it was."""
+        apply_theme(self.root, resolve_theme(self.store.config.theme, platforms.windows_dark_mode()),
+                    self.store.config.custom_theme)
+        self._show_theme_choice()
+
+    def _show_theme_choice(self) -> None:
+        self.theme_box.set(THEME_LABELS.get(self.store.config.theme, THEME_LABELS["system"]))
+        if not themes_usable(self.root):
+            self.theme_box.configure(state="disabled")
+            self.set_status("Themes need the sv-ttk package: pip install sv-ttk")
+
+    def set_theme_choice(self, choice: str) -> None:
+        """A choice from the drop-down: saved in config.json and applied at once. Custom starts from Slate's colours,
+        written into config.json so the user has every colour to edit."""
+        if choice == "custom":
+            problems = custom_theme_problems(self.store.config.custom_theme)
+            if problems:
+                replace = messagebox.askyesno(
+                    "Custom theme",
+                    "custom_theme in config.json has errors:\n" + "\n".join(problems)
+                    + "\n\nReplace it with Slate's colours? (No keeps it as it is and switches to the System theme.)",
+                    icon="warning", default="no", parent=self.root)
+                if replace:
+                    self.store.config.custom_theme = dict(SLATE)
+                else:
+                    choice = "system"
+            elif not self.store.config.custom_theme:
+                self.store.config.custom_theme = dict(SLATE)
+        self.store.config.theme = choice
+        self._save_config()
+        self._apply_saved_theme()
+
+    def refresh_system_theme(self) -> None:
+        """System follows a change of the Windows setting while Messi runs (checked when the window gets focus)."""
+        if self.store.config.theme != "system" or not themes_usable(self.root):
+            return
+        name = resolve_theme("system", platforms.windows_dark_mode())
+        if name != current_theme(self.root):
+            apply_theme(self.root, name)
 
     def _save_config(self) -> None:
         if not self.store.save():
@@ -700,6 +831,7 @@ class MainWindow:
         self._destroyed = True
         try:
             self.root.after_cancel(self._poll_id)
+            self.root.after_cancel(self._settle_id)
             self.root.destroy()
         except tk.TclError:
             pass

@@ -13,6 +13,7 @@ import platforms
 
 DEFAULT_GRID_ROW_LIMIT = 100
 GRID_ROW_LIMIT_MIN = 1
+EDITOR_FONT_SIZE_MIN, EDITOR_FONT_SIZE_MAX, DEFAULT_EDITOR_FONT_SIZE = 6, 32, 10
 GRID_ROW_LIMIT_MAX = 100_000
 UNGROUPED_LABEL = "(Ungrouped)"
 AUTH_MODES = ("windows", "sql")
@@ -53,6 +54,8 @@ class WindowState:
     active_tab: str = "mssql"  # engine tab shown on start
     # "env.<engine>" / "list.<engine>" -> column id -> width in px, for the environment and script lists
     column_widths: dict[str, dict[str, int]] = field(default_factory=dict)
+    # engine -> {"top": environment list | editor, "list": script list | preview}; sash_top is the fallback
+    tab_sashes: dict[str, dict[str, int]] = field(default_factory=dict)
 
 
 @dataclass
@@ -70,6 +73,9 @@ class AppConfig:
     last_folders: dict[str, dict[str, str]] = field(default_factory=dict)  # engine -> script / multi -> folder
     query_timeout_sec: int = 0
     grid_row_limit: int = DEFAULT_GRID_ROW_LIMIT
+    editor_font_size: int = DEFAULT_EDITOR_FONT_SIZE  # the editor, script preview and Messages (points)
+    theme: str = "system"  # system (follow Windows), light, dark, slate or custom
+    custom_theme: dict = field(default_factory=dict)  # role -> #rrggbb for the Custom theme, kept as written
     windows_auth_outside_windows: bool = False  # macOS / Linux: offer Windows auth (needs Kerberos)
     environments: list[Environment] = field(default_factory=list)
     sets: dict[str, list[str]] = field(default_factory=dict)
@@ -91,6 +97,18 @@ class LoadResult:
 
 def _key(name: str) -> str:
     return name.strip().casefold()
+
+
+THEME_CHOICES = ("system", "light", "dark", "slate", "custom")
+_HEX_COLOUR = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def custom_theme_problems(value) -> list[str]:
+    """What is wrong with config.json's custom_theme (an empty list when nothing is)."""
+    if not isinstance(value, dict):
+        return ["custom_theme is not an object; ignored"]
+    return [f"custom_theme {role}: {colour!r} is not a #rrggbb colour; ignored"
+            for role, colour in value.items() if not (isinstance(colour, str) and _HEX_COLOUR.match(colour))]
 
 
 def valid_grid_row_limit(value) -> bool:
@@ -139,7 +157,30 @@ def _window_from_dict(raw, warnings: list[str]) -> WindowState:
     else:
         warnings.append(f"window.active_tab {tab!r} is not mssql or postgresql; using mssql")
     state.column_widths = _column_widths_from_dict(raw.get("column_widths"), warnings)
+    state.tab_sashes = _tab_sashes_from_dict(raw.get("tab_sashes"), warnings)
     return state
+
+
+TAB_SASHES = ("top", "list")
+
+
+def _tab_sashes_from_dict(raw, warnings: list[str]) -> dict[str, dict[str, int]]:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        warnings.append("window.tab_sashes must be an object; ignored")
+        return {}
+    result: dict[str, dict[str, int]] = {}
+    for engine, sashes in raw.items():
+        if engine not in ENGINES or not isinstance(sashes, dict):
+            warnings.append(f"window.tab_sashes.{engine} is not an engine with splitter positions; ignored")
+            continue
+        for name, value in sashes.items():
+            if name in TAB_SASHES and isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                result.setdefault(engine, {})[name] = value
+            else:
+                warnings.append(f"window.tab_sashes.{engine}.{name} {value!r} is not a splitter position; ignored")
+    return result
 
 
 def _column_widths_from_dict(raw, warnings: list[str]) -> dict[str, dict[str, int]]:
@@ -321,6 +362,23 @@ def config_from_dict(data) -> tuple[AppConfig, list[str]]:
         )
         limit = DEFAULT_GRID_ROW_LIMIT
 
+    font_size = data.get("editor_font_size", DEFAULT_EDITOR_FONT_SIZE)
+    if isinstance(font_size, bool) or not isinstance(font_size, int) or not (
+            EDITOR_FONT_SIZE_MIN <= font_size <= EDITOR_FONT_SIZE_MAX):
+        warnings.append(f"editor_font_size {font_size!r} is not a whole number between {EDITOR_FONT_SIZE_MIN} and "
+                        f"{EDITOR_FONT_SIZE_MAX}; using {DEFAULT_EDITOR_FONT_SIZE}")
+        font_size = DEFAULT_EDITOR_FONT_SIZE
+
+    theme = data.get("theme", "system")
+    if theme not in THEME_CHOICES:
+        warnings.append(f"theme {theme!r} is not one of {', '.join(THEME_CHOICES)}; using system")
+        theme = "system"
+
+    # Kept as written, errors and all: a save must not drop the user's own entry. Drawing uses only the valid
+    # colours (ui.theme.custom_palette); choosing Custom asks before replacing a broken entry.
+    custom_theme = data.get("custom_theme", {})
+    warnings.extend(custom_theme_problems(custom_theme))
+
     known = {_key(e.name) for e in envs}
     sets: dict[str, list[str]] = {}
     for set_name, members in dict(data.get("sets", {})).items():
@@ -341,6 +399,9 @@ def config_from_dict(data) -> tuple[AppConfig, list[str]]:
         last_script_folder=str(data.get("last_script_folder", "")),
         query_timeout_sec=int(data.get("query_timeout_sec", 0)),
         grid_row_limit=limit,
+        editor_font_size=font_size,
+        theme=theme,
+        custom_theme=custom_theme,
         windows_auth_outside_windows=data.get("windows_auth_outside_windows") is True,
         environments=envs,
         sets=sets,

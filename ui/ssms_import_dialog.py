@@ -3,9 +3,12 @@ from __future__ import annotations
 
 import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, ttk
+from ui import messages as messagebox  # themed, same API
 
 from ssms_import import SsmsServer, parse_registered_servers
+from ui.placement import place_over
+from ui.theme import current_palette, dress_window
 from ui.scrolling import keep_min_widths, scrolled_tree
 
 CHECKED, UNCHECKED, PARTIAL = "☑", "☐", "◩"
@@ -26,6 +29,10 @@ class ImportDialog(tk.Toplevel):
         super().__init__(master)
         self.title("Import from SSMS Registered Servers")
         self.geometry("1200x600")
+        self.withdraw()  # dressing runs an idle step: a shown window would appear in the screen corner first
+        # Before it is shown: on Windows, making a shown window transient re-creates it (a white flash).
+        self.transient(master.winfo_toplevel())
+        dress_window(self)
         self.result: tuple[list[SsmsServer], str] | None = None
         self._existing = {n.strip().casefold() for n in existing_names}
         self._servers: list[SsmsServer] = []
@@ -60,9 +67,9 @@ class ImportDialog(tk.Toplevel):
         ttk.Entry(options, textvariable=self.database_var, width=18).pack(side="left")
 
         ttk.Label(self, text="Passwords are not imported: SQL logins ask for theirs on first connection.",
-                  foreground="#555555").pack(anchor="w", padx=10)
+                  foreground=current_palette(self)["note_fg"]).pack(anchor="w", padx=10)
         self.message_var = tk.StringVar()
-        ttk.Label(self, textvariable=self.message_var, foreground="#c00000").pack(anchor="w", padx=10)
+        ttk.Label(self, textvariable=self.message_var, foreground=current_palette(self)["error_fg"]).pack(anchor="w", padx=10)
 
         buttons = ttk.Frame(self)
         buttons.pack(pady=10)
@@ -70,6 +77,7 @@ class ImportDialog(tk.Toplevel):
         ttk.Button(buttons, text="Cancel", command=self.destroy).pack(side="left", padx=5)
 
         self.load(servers)
+        place_over(self, master, size=(1200, 600))  # last: shown empty, it would flash white and then fill in
 
     # --- content ----------------------------------------------------------------
     def load(self, servers: list[SsmsServer]) -> None:
@@ -155,7 +163,6 @@ class ImportDialog(tk.Toplevel):
 def choose_servers(parent, path: Path, servers: list[SsmsServer], default_database: str, existing_names):
     """Modal: (servers, default database) or None when cancelled."""
     dialog = ImportDialog(parent, path, servers, default_database, existing_names)
-    dialog.transient(parent)
     dialog.grab_set()
     dialog.wait_window()
     return dialog.result
