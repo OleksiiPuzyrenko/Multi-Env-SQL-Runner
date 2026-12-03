@@ -14,6 +14,9 @@ import platforms
 DEFAULT_GRID_ROW_LIMIT = 100
 GRID_ROW_LIMIT_MIN = 1
 EDITOR_FONT_SIZE_MIN, EDITOR_FONT_SIZE_MAX, DEFAULT_EDITOR_FONT_SIZE = 6, 32, 10
+# Environment types and their colours (SSMS's, with Testing as Low and Staging as MF), in display order.
+DEFAULT_ENV_TYPES = {"Local": "#9b6fd6", "Dev": "#3fa34d", "Low": "#e8892b", "MF": "#d86dcd", "PreDB": "#d4c23a",
+                     "Prod": "#e03c3c", "Other": "#f6c3a6"}
 GRID_ROW_LIMIT_MAX = 100_000
 UNGROUPED_LABEL = "(Ungrouped)"
 AUTH_MODES = ("windows", "sql")
@@ -43,6 +46,7 @@ class Environment:
     engine: str = "mssql"  # "mssql" | "postgresql"
     port: int = 5432  # PostgreSQL
     sslmode: str = "prefer"  # PostgreSQL
+    type: str = ""  # one of env_types (its colour marks it); "" = none
 
 
 @dataclass
@@ -76,6 +80,7 @@ class AppConfig:
     editor_font_size: int = DEFAULT_EDITOR_FONT_SIZE  # the editor, script preview and Messages (points)
     theme: str = "system"  # system (follow Windows), light, dark, slate or custom
     custom_theme: dict = field(default_factory=dict)  # role -> #rrggbb for the Custom theme, kept as written
+    env_types: dict = field(default_factory=lambda: dict(DEFAULT_ENV_TYPES))  # type -> #rrggbb, kept as written
     windows_auth_outside_windows: bool = False  # macOS / Linux: offer Windows auth (needs Kerberos)
     environments: list[Environment] = field(default_factory=list)
     sets: dict[str, list[str]] = field(default_factory=dict)
@@ -109,6 +114,18 @@ def custom_theme_problems(value) -> list[str]:
         return ["custom_theme is not an object; ignored"]
     return [f"custom_theme {role}: {colour!r} is not a #rrggbb colour; ignored"
             for role, colour in value.items() if not (isinstance(colour, str) and _HEX_COLOUR.match(colour))]
+
+
+def env_types_problems(value) -> list[str]:
+    """What is wrong with config.json's env_types (an empty list when nothing is)."""
+    return [f"env_types {name}: {colour!r} is not a #rrggbb colour; no colour"
+            for name, colour in value.items() if not (isinstance(colour, str) and _HEX_COLOUR.match(colour))]
+
+
+def type_colour(config: "AppConfig", type_name: str) -> str | None:
+    """The #rrggbb of an environment type; None for no type, an unknown one, or a bad colour."""
+    colour = config.env_types.get(type_name) if type_name else None
+    return colour if isinstance(colour, str) and _HEX_COLOUR.match(colour) else None
 
 
 def valid_grid_row_limit(value) -> bool:
@@ -335,6 +352,10 @@ def config_from_dict(data) -> tuple[AppConfig, list[str]]:
             trust = None
         if auth == "sql" and not user:
             raise ConfigError(f"environments[{i}]: auth 'sql' needs a 'user'")
+        env_type = raw.get("type", "")
+        if not isinstance(env_type, str):
+            warnings.append(f"{label}: type must be text (got {env_type!r}); none")
+            env_type = ""
         env = Environment(
             str(raw["name"]).strip(),
             str(raw["server"]).strip(),
@@ -349,6 +370,7 @@ def config_from_dict(data) -> tuple[AppConfig, list[str]]:
             engine,
             port,
             sslmode,
+            env_type.strip(),
         )
         if any(_key(e.name) == _key(env.name) for e in envs):
             raise ConfigError(f"duplicate environment name '{env.name}'")
@@ -379,6 +401,12 @@ def config_from_dict(data) -> tuple[AppConfig, list[str]]:
     custom_theme = data.get("custom_theme", {})
     warnings.extend(custom_theme_problems(custom_theme))
 
+    env_types = data.get("env_types", DEFAULT_ENV_TYPES)
+    if not isinstance(env_types, dict):
+        warnings.append("env_types is not an object; using the default types")
+        env_types = DEFAULT_ENV_TYPES
+    warnings.extend(env_types_problems(env_types))
+
     known = {_key(e.name) for e in envs}
     sets: dict[str, list[str]] = {}
     for set_name, members in dict(data.get("sets", {})).items():
@@ -402,6 +430,7 @@ def config_from_dict(data) -> tuple[AppConfig, list[str]]:
         editor_font_size=font_size,
         theme=theme,
         custom_theme=custom_theme,
+        env_types=dict(env_types),
         windows_auth_outside_windows=data.get("windows_auth_outside_windows") is True,
         environments=envs,
         sets=sets,

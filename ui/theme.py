@@ -27,6 +27,7 @@ LIGHT: dict[str, str] = {
     "protected_fg": "#B3261E",
     "match_bg": "#fff59d", "current_bg": "#ffb74d", "found_bg": "#fff9c4",
     "cell_selected_bg": "#CCE0FA",
+    "list_selected_bg": "#cce0fa", "list_selected_fg": "#000000",  # a selected row in a list
     "menu_bg": "#ffffff", "menu_fg": "#000000", "menu_active_bg": "#cce0fa", "menu_active_fg": "#000000",
     "menu_disabled_fg": "#808080",
     "cross_idle": "#909090", "cross_hover": "#303030", "cross_pressed": "#c42b1c",
@@ -46,6 +47,7 @@ DARK: dict[str, str] = {
     "protected_fg": "#f1707a",
     "match_bg": "#623315", "current_bg": "#9e6a03", "found_bg": "#4b4423",
     "cell_selected_bg": "#264f78",
+    "list_selected_bg": "#264f78", "list_selected_fg": "#ffffff",
     "menu_bg": "#2b2b2b", "menu_fg": "#e6e6e6", "menu_active_bg": "#3d6fb5", "menu_active_fg": "#ffffff",
     "menu_disabled_fg": "#777777",
     "cross_idle": "#8a8a8a", "cross_hover": "#d0d0d0", "cross_pressed": "#f1707a",
@@ -179,6 +181,9 @@ def _style_frame_and_content(widget: tk.Misc, colours: Colours) -> None:
     for name in FRAME_STYLES:
         style.configure(name, background=colours["frame_bg"])
     style.configure("Treeview", background=colours["content_bg"], fieldbackground=colours["content_bg"])
+    # sv-ttk's selected row is a grey close to the list's own background: hard to see, so the palette sets it
+    style.map("Treeview", background=[("selected", colours["list_selected_bg"])],
+              foreground=[("selected", colours["list_selected_fg"])])
     flat = current_theme(widget) in ("slate", "custom")
     _flat_lists_and_tab_strips(style, root, flat)
     # clam's flat elements draw light edges: blend them into the frame (the tab strip is flat in every theme)

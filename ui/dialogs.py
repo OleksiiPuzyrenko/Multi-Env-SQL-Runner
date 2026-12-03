@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import threading
 import tkinter as tk
+from pathlib import Path
 from tkinter import simpledialog, ttk
 from ui import messages as messagebox  # themed, same API
 
@@ -49,6 +50,7 @@ def build_environment(
     engine: str = "mssql",
     port: str | int = "5432",
     sslmode: str = "prefer",
+    env_type: str = "",
 ) -> Environment:
     """Validate the editor fields; raises ValueError with a message for the user."""
     values = {"name": name.strip(), "server": server.strip(), "database": database.strip()}
@@ -67,7 +69,7 @@ def build_environment(
             raise ValueError("Port must be a number from 1 to 65535")
         return Environment(
             values["name"], values["server"], values["database"], confirm, group, "sql", user,
-            "mandatory", None, "", engine, port_number, sslmode,
+            "mandatory", None, "", engine, port_number, sslmode, env_type,
         )
     user = user.strip() if auth == "sql" else ""
     if auth == "sql" and not user:
@@ -75,7 +77,8 @@ def build_environment(
     if encrypt == "strict":
         trust = False  # Strict always validates the server certificate
     return Environment(
-        values["name"], values["server"], values["database"], confirm, group, auth, user, encrypt, trust, host.strip()
+        values["name"], values["server"], values["database"], confirm, group, auth, user, encrypt, trust, host.strip(),
+        type=env_type,
     )
 
 
@@ -188,6 +191,18 @@ class ThemedDialog(simpledialog.Dialog):
         box.pack()
 
 
+NO_TYPE = "(none)"
+
+
+def type_choices(env_types, current: str) -> list[str]:
+    """The editor's Type list: none, config.json's types, and the environment's own type if no longer listed
+    (so saving the environment does not drop it)."""
+    choices = [NO_TYPE, *env_types]
+    if current and current not in choices:
+        choices.append(current)
+    return choices
+
+
 class _AskString(ThemedDialog):
     def __init__(self, parent, title: str, prompt: str, initialvalue: str = ""):
         self._prompt, self._initial, self.value = prompt, initialvalue, None
@@ -228,8 +243,11 @@ class EnvironmentDialog(ThemedDialog):
         groups_by_engine: dict[str, list[str]] | None = None,
         engine: str = "mssql",
         windows_auth: bool = True,
+        env_types=(),
     ):
-        """`windows_auth`: offer Windows authentication (outside Windows only when config.json allows it)."""
+        """`windows_auth`: offer Windows authentication (outside Windows only when config.json allows it).
+        `env_types`: config.json's environment types, in order, for the Type list."""
+        self._env_types = list(env_types)
         self._env = env or Environment("", "", "", False, group, engine=engine)
         self._windows_auth = windows_auth
         self._tester = tester  # ui.connection_test.ConnectionTester, or None to hide "Test connection"
@@ -259,7 +277,7 @@ class EnvironmentDialog(ThemedDialog):
         engine_box = ttk.Combobox(
             master, textvariable=self._engine, values=engine_choices(self._env.engine), state="readonly", width=38
         )
-        self._row(master, 0, "Type", engine_box)
+        self._row(master, 0, "Engine", engine_box)
         first = None
         for row, (label, key) in enumerate((("Name", "name"), ("Server", "server")), start=1):
             var = tk.StringVar(value=getattr(self._env, key))
@@ -277,6 +295,10 @@ class EnvironmentDialog(ThemedDialog):
         self._group_picker = GroupPicker(master, self._groups_by_engine.get(self._env.engine, self._groups),
                                          self._env.group, width=38)
         self._row(master, 5, "Group", self._group_picker)
+        self._type = tk.StringVar(value=self._env.type or NO_TYPE)
+        self.type_box = ttk.Combobox(master, textvariable=self._type, values=type_choices(self._env_types, self._env.type),
+                                     state="readonly", width=38)
+        self._row(master, 6, "Type", self.type_box)
         auth = self._env.auth if self._windows_auth else "sql"
         self._auth = tk.StringVar(value=AUTH_LABELS.get(auth, "Windows"))
         choices = list(AUTH_LABELS.values()) if self._windows_auth else [AUTH_LABELS["sql"]]
@@ -289,47 +311,47 @@ class EnvironmentDialog(ThemedDialog):
                                     text="" if self._windows_auth else WINDOWS_AUTH_OFF_NOTE)
         if not self._windows_auth:
             self._auth_note.pack(anchor="w")
-        self._row(master, 6, "Authentication", auth_cell, sticky="w", engines=("mssql",))
+        self._row(master, 7, "Authentication", auth_cell, sticky="w", engines=("mssql",))
         self._user = tk.StringVar(value=self._env.user)
         self._user_entry = ttk.Entry(master, textvariable=self._user, width=40)
-        self._row(master, 7, "User", self._user_entry)
-        self._password_row(master, 8)
+        self._row(master, 8, "User", self._user_entry)
+        self._password_row(master, 9)
         auth_box.bind("<<ComboboxSelected>>", lambda e: self._auth_changed())
         for var in (self._vars["server"], self._user, self._port):  # the password belongs to server + user
             var.trace_add("write", lambda *a: self._refresh_password(recheck=True))
         self._confirm = tk.BooleanVar(value=self._env.confirm)
         ttk.Checkbutton(
             master, text=f"Ask for confirmation before running here ({platforms.lock_symbol()})", variable=self._confirm
-        ).grid(row=9, column=0, columnspan=2, sticky="w", padx=4, pady=4)
+        ).grid(row=10, column=0, columnspan=2, sticky="w", padx=4, pady=4)
 
-        ttk.Separator(master).grid(row=10, column=0, columnspan=2, sticky="ew", pady=(6, 2))
-        ttk.Label(master, text="Connection security").grid(row=11, column=0, columnspan=2, sticky="w", padx=4)
+        ttk.Separator(master).grid(row=11, column=0, columnspan=2, sticky="ew", pady=(6, 2))
+        ttk.Label(master, text="Connection security").grid(row=12, column=0, columnspan=2, sticky="w", padx=4)
         self._encrypt = tk.StringVar(value=ENCRYPT_LABELS.get(self._env.encrypt, "Mandatory"))
         encrypt_box = ttk.Combobox(
             master, textvariable=self._encrypt, values=list(ENCRYPT_LABELS.values()), state="readonly", width=38
         )
-        self._row(master, 12, "Encryption", encrypt_box, engines=("mssql",))
+        self._row(master, 13, "Encryption", encrypt_box, engines=("mssql",))
         trust = self._env.trust_server_certificate
         self._trust = tk.BooleanVar(value=self._default_trust if trust is None else trust)
         self._trust_box = ttk.Checkbutton(master, text="Trust server certificate", variable=self._trust)
-        self._trust_box.grid(row=13, column=1, sticky="w", padx=4, pady=2)
+        self._trust_box.grid(row=14, column=1, sticky="w", padx=4, pady=2)
         self._hidden_for["postgresql"].append(self._trust_box)
         self._host = tk.StringVar(value=self._env.host_name_in_certificate)
-        self._row(master, 14, "Host name in certificate", ttk.Entry(master, textvariable=self._host, width=40),
+        self._row(master, 15, "Host name in certificate", ttk.Entry(master, textvariable=self._host, width=40),
                   engines=("mssql",))
         self._sslmode = tk.StringVar(value=self._env.sslmode)
-        self._row(master, 15, "SSL mode", ttk.Combobox(master, textvariable=self._sslmode, values=list(SSL_MODES),
+        self._row(master, 16, "SSL mode", ttk.Combobox(master, textvariable=self._sslmode, values=list(SSL_MODES),
                                                        state="readonly", width=38), engines=("postgresql",))
         encrypt_box.bind("<<ComboboxSelected>>", lambda e: self._encrypt_changed())
         self._encrypt_changed()
 
         if self._tester is not None:
-            ttk.Separator(master).grid(row=16, column=0, columnspan=2, sticky="ew", pady=(6, 2))
+            ttk.Separator(master).grid(row=17, column=0, columnspan=2, sticky="ew", pady=(6, 2))
             self._test_btn = ttk.Button(master, text="Test connection", command=self._test_connection)
-            self._test_btn.grid(row=17, column=0, sticky="w", padx=4, pady=2)
+            self._test_btn.grid(row=18, column=0, sticky="w", padx=4, pady=2)
             self._test_result = tk.Label(master, text="", anchor="w", justify="left", wraplength=330,
                                          background=str(ttk.Style(master).lookup("TFrame", "background")))
-            self._test_result.grid(row=17, column=1, sticky="w", padx=4, pady=2)
+            self._test_result.grid(row=18, column=1, sticky="w", padx=4, pady=2)
         engine_box.bind("<<ComboboxSelected>>", lambda e: self._engine_changed())
         self._engine_changed()
         return first
@@ -353,6 +375,7 @@ class EnvironmentDialog(ThemedDialog):
             self._confirm.get(), self._group_picker.group(), self._auth_key(), self._user.get(),
             encrypt=self._encrypt_key(), trust=self._trust.get(), host=self._host.get(),
             engine=self._engine_key(), port=self._port.get(), sslmode=self._sslmode.get(),
+            env_type="" if self._type.get() == NO_TYPE else self._type.get(),
         )
 
     def _show_test_result(self, ok: bool | None, text: str) -> None:
@@ -750,5 +773,37 @@ def about_text(version: str) -> str:
     return f"Messi — Multi-Env SQL Runner\nVersion {version}\n\n{ABOUT_DESCRIPTION}"
 
 
+ABOUT_PICTURE = Path(__file__).resolve().parent / "images" / "about.png"  # 480x320, also shown in README.md
+
+
+def about_window(parent) -> tk.Toplevel:
+    """About: the picture (when its file is there), the name, version and description, and OK."""
+    win = tk.Toplevel(parent)
+    win.withdraw()  # dressing runs an idle step: a shown window would appear in the screen corner first
+    win.title("About Messi")
+    win.transient(parent.winfo_toplevel())
+    win.resizable(False, False)
+    try:
+        # Tk reads the bytes from Python: reading the file itself, Tk now and then failed with an empty TclError.
+        win.picture = tk.PhotoImage(master=win, data=ABOUT_PICTURE.read_bytes(), format="png")
+    except (OSError, tk.TclError):  # the file is missing or unreadable: About still works
+        win.picture = None
+    if win.picture is not None:
+        ttk.Label(win, image=win.picture).pack(padx=10, pady=(10, 0))
+    win.text_label = ttk.Label(win, text=about_text(APP_VERSION), justify="left", wraplength=480)
+    win.text_label.pack(anchor="w", padx=10, pady=(10, 0))
+    win.ok_btn = ttk.Button(win, text="OK", command=win.destroy)
+    win.ok_btn.pack(pady=10)
+    win.protocol("WM_DELETE_WINDOW", win.destroy)
+    win.bind("<Escape>", lambda e: win.destroy())
+    win.bind("<Return>", lambda e: win.destroy())
+    dress_window(win)
+    place_over(win, parent)
+    win.ok_btn.focus_set()
+    return win
+
+
 def show_about(parent) -> None:
-    messagebox.showinfo("About Messi", about_text(APP_VERSION), parent=parent)
+    win = about_window(parent)
+    win.grab_set()
+    win.wait_window()

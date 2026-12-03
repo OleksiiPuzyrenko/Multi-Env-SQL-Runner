@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import tkinter as tk
+import tkinter.font as tkfont
 from tkinter import ttk
 
 from config import DEFAULT_GRID_ROW_LIMIT
@@ -27,6 +28,7 @@ from sql_runner import (
 from result_places import ResultPlacer
 import platforms
 from ui.fonts import mono, mono_font, zoomable
+from ui.env_colours import STATUS_SHARE, bar, muted
 from ui.outlines import tab_element
 from ui.text_menu import add_copy_menu
 from ui.theme import style_menu, current_palette, on_theme_change, style_text
@@ -52,6 +54,15 @@ def _cross_image(master, color: str, size: int = 12, gap: int = 4) -> tk.PhotoIm
     return image
 
 
+def _tab_font(widget) -> tkfont.Font:
+    """The font of the tab labels (the theme's, else TkDefaultFont): the bar is as wide as the name."""
+    name = str(ttk.Style(widget).lookup("TNotebook.Tab", "font")) or "TkDefaultFont"
+    try:
+        return tkfont.nametofont(name, root=widget)
+    except tk.TclError:
+        return tkfont.Font(root=widget, font=name)
+
+
 def closable_notebook_style(widget) -> str:
     """A Notebook style whose tabs show a ✕ after the label. Made once per Tk application and ttk theme."""
     root = widget.winfo_toplevel().nametowidget(".")
@@ -67,7 +78,7 @@ def closable_notebook_style(widget) -> str:
                              ("active", "!disabled", images[1]),
                              border=6, sticky="")
         style.layout(f"{CLOSABLE_STYLE}.Tab", [
-            (tab_element(root), {"sticky": "nswe", "children": [
+            (tab_element(root, plain=True), {"sticky": "nswe", "children": [
                 ("Notebook.padding", {"side": "top", "sticky": "nswe", "children": [
                     ("Notebook.focus", {"side": "top", "sticky": "nswe", "children": [
                         ("Notebook.label", {"side": "left", "sticky": ""}),
@@ -157,11 +168,16 @@ class OutputPanel(ttk.Frame):
         bar.pack(fill="x")
         self.clear_button = ttk.Button(bar, text="Clear all", command=self.clear_all)
         self.clear_button.pack(side="right", padx=(4, 0))
-        self.status = ttk.Label(bar, text="", anchor="w", font=mono(self))
-        self.status.pack(side="left", fill="x", expand=True)
+        # One read-only line: a Text, so each environment can have a square in its type's colour.
+        self.status = tk.Text(bar, height=1, width=1, wrap="none", borderwidth=0, highlightthickness=0,
+                              font=mono(self), takefocus=0, cursor="arrow", state="disabled")
+        self.status.pack(side="left", fill="x", expand=True, pady=(3, 0))
+        self._status_plain = ""
         self.tabs = ttk.Notebook(self, style=closable_notebook_style(self))
         # After a switch the new ttk theme needs its own ✕ element and tab layout.
-        on_theme_change(self.tabs, lambda colours: closable_notebook_style(self))
+        on_theme_change(self.tabs, lambda colours: (closable_notebook_style(self), self._show_bars(),
+                                                    self._update_status()))
+        self.tabs.bind("<<NotebookTabChanged>>", lambda e: self._show_bars(), add=True)
         self.tabs.pack(fill="both", expand=True)
         self._pressed_close: int | None = None  # index of the tab whose ✕ is held down
         self.tabs.bind("<ButtonPress-1>", self._on_close_press, add=True)
@@ -173,17 +189,21 @@ class OutputPanel(ttk.Frame):
         self._menu = tk.Menu(self, tearoff=False)
         on_theme_change(self._menu, lambda colours, menu=self._menu: style_menu(menu, colours))
         self._env_tabs: dict[str, EnvTab] = {}
+        self._colours: dict[str, str | None] = {}  # env -> its type's colour (#rrggbb) or None
         self._rows: dict[str, list] = {}
         self._progress: dict[str, tuple[int, int]] = {}  # Multi-script mode: env -> (script number, total)
         self.busy: set[str] = set()  # environments of the run in progress: their tabs cannot be closed
         self.row_limit = DEFAULT_GRID_ROW_LIMIT
         self.update_buttons()
+        self._update_status()  # the status line's colours now: the theme's first call came before _rows existed
 
-    def reset(self, env_names: list[str], row_limit: int, batches=(), scripts=None) -> None:
+    def reset(self, env_names: list[str], row_limit: int, batches=(), scripts=None,
+              colours: dict[str, str | None] | None = None) -> None:
         """Start a run: fresh tabs for these environments (in place if they exist); others stay.
 
         `batches`: those of a single-script run, so results can be grouped by the file markers of a glued script.
-        `scripts`: script number -> text in Multi-script mode, so the filter can search it."""
+        `scripts`: script number -> text in Multi-script mode, so the filter can search it.
+        `colours`: env -> its type's colour, for the bar under its tab and its square in the status line."""
         for name in env_names:
             fresh = EnvTab(self.tabs, batches, scripts)
             old = self._env_tabs.get(name)
@@ -196,11 +216,34 @@ class OutputPanel(ttk.Frame):
             else:
                 self.tabs.add(fresh, text=name)
             self._env_tabs[name] = fresh
+            self._colours[name] = (colours or {}).get(name)
             self._rows[name] = [NOT_RUN, None]
             self._progress.pop(name, None)
         self.row_limit = row_limit
+        self._show_bars()
         self._update_status()
         self.update_buttons()
+
+    def tab_colour(self, name: str) -> str | None:
+        return self._colours.get(name)
+
+    def _show_bars(self) -> None:
+        """Each result tab's bar: thin and muted in its type's colour; the selected one thick in full colour (the
+        accent for an untyped one, so the selected tab is always marked)."""
+        if not hasattr(self, "_env_tabs"):
+            return  # the first theme call comes while the panel is being made
+        palette = current_palette(self)
+        font = _tab_font(self)
+        selected = self.tabs.select()
+        for name, tab in self._env_tabs.items():
+            if not tab.winfo_exists() or str(tab) not in self.tabs.tabs():
+                continue
+            colour, width = self._colours.get(name), font.measure(name)
+            if str(tab) == selected:
+                image = bar(self, colour or palette["accent"], width, thick=True)
+            else:
+                image = bar(self, muted(colour, palette["tab_bg"]) if colour else None, width, thick=False)
+            self.tabs.tab(tab, image=image, compound="bottom")
 
     def set_busy(self, env_names) -> None:
         self.busy = set(env_names)
@@ -294,7 +337,7 @@ class OutputPanel(ttk.Frame):
         return self._env_tabs[name]
 
     def status_text(self) -> str:
-        return str(self.status.cget("text"))
+        return self._status_plain  # without the colour squares
 
     def handle(self, event) -> None:
         if isinstance(event, MessageEvent):
@@ -336,5 +379,22 @@ class OutputPanel(ttk.Frame):
         self._update_status()
 
     def _update_status(self) -> None:
+        if not hasattr(self, "_rows"):
+            return  # the first theme call comes while the panel is being made
         rows = [(n, s, d) for n, (s, d) in self._rows.items()]
-        self.status.configure(text=status_line(rows, self._progress))
+        self._status_plain = status_line(rows, self._progress)
+        palette = current_palette(self)
+        style = ttk.Style(self)
+        self.status.configure(state="normal", background=palette["frame_bg"],
+                              foreground=str(style.lookup("TLabel", "foreground")) or palette["text_fg"])
+        self.status.delete("1.0", "end")
+        for index, row in enumerate(rows):
+            if index:
+                self.status.insert("end", " │ ")
+            colour = self._colours.get(row[0])
+            if colour:
+                tag = "type_" + colour.lstrip("#")  # no space: Tk would split the name
+                self.status.tag_configure(tag, foreground=muted(colour, palette["frame_bg"], STATUS_SHARE))
+                self.status.insert("end", "■ ", tag)
+            self.status.insert("end", status_line([row], self._progress))
+        self.status.configure(state="disabled")

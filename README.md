@@ -4,7 +4,8 @@ Run one SQL script (or a package of scripts) on several SQL Server and PostgreSQ
 
 *Messi* is the app's nickname (from MESR, Multi-Env SQL Runner): it passes your script through every environment, from DEV up to PROD.
 
-The version is in the window title and in **ⓘ About** (bottom right). It lives in `version.py`: a feature release bumps the minor number (1.0.0 → 1.1.0), a fix bumps the patch number (1.1.0 → 1.1.1).
+
+![Messi kicks one script into every environment, from DEV to PROD](ui/images/about.png)
 
 ## What you get
 
@@ -92,6 +93,8 @@ On the first start, the app copies `config_example.json` to `config.json` and sa
 - The order of the list is the run order. DEV should go before PROD.
 - Click the ☐ / ☑ column to check environments.
 - Set 🔒 in the environment editor to get a Yes / No prompt before the script runs there.
+- **Type** in the environment editor (Local, Dev, Low, MF, PreDB, Prod, Other, or none) gives the environment a colour, as SSMS's tab colours do: a square before its name in the list, a square before it in the run's status line, and a bar under its result tab (the selected tab's bar in full colour). The colours are muted to suit the theme. The type is only a colour: 🔒 is set on its own.
+- The types and their colours are `env_types` in `config.json`, in the order the editor lists them: `"env_types": {"Local": "#9b6fd6", "Dev": "#3fa34d", "Low": "#e8892b", "MF": "#d86dcd", "PreDB": "#d4c23a", "Prod": "#e03c3c", "Other": "#f6c3a6"}`. Rename, add, remove or recolour them (**Edit config**). A colour that is not `#rrggbb` is ignored with a warning. An environment whose type is no longer listed keeps it, without a colour.
 
 **Authentication**
 
@@ -130,8 +133,8 @@ This was not tested live. It is off by default; with it off, the environment edi
 > The driver is **psycopg 3** (`psycopg[binary]` in `requirements.txt`, license LGPL-3.0). It is used unmodified, as a regular dependency. If psycopg is not installed, the app still starts and says so; MS SQL works as usual.
 > To switch PostgreSQL off on a machine, set `MESR_ENABLE_POSTGRES=0` (once: `setx MESR_ENABLE_POSTGRES 0`, then reopen terminals and editors). While it is off, the editor offers only MS SQL; PostgreSQL environments already in `config.json` are kept, but Run and Test connection refuse them.
 
-- In the environment editor, set **Type** to **PostgreSQL**. The editor then shows **Host**, **Port** (default 5432), **Database**, **User** and **SSL mode** (`disable` … `verify-full`, default `prefer`). The password is asked for on first connection, like for SQL logins.
-- The list's columns are **Group / Name**, ☐, **Server**, **User** (the SQL login or PostgreSQL user, or `Win.Auth`), **Database**, 🔒 and ▶. The engine is the tab's, so the list shows no type icon. Double-click an environment's name or any of its cells (but ☐ and ▶) to edit it.
+- In the environment editor, set **Engine** to **PostgreSQL**. The editor then shows **Host**, **Port** (default 5432), **Database**, **User** and **SSL mode** (`disable` … `verify-full`, default `prefer`). The password is asked for on first connection, like for SQL logins.
+- The list's columns are **Group / Name**, ☐, **Type**, 🔒, **Server**, **User** (the SQL login or PostgreSQL user, or `Win.Auth`), **Database** and ▶. The engine is the tab's, so the list shows no engine icon. Double-click an environment's name or any of its cells (but ☐ and ▶) to edit it.
 - **One type per group, one type per run.** A group holds only MS SQL or only PostgreSQL environments. A run whose targets mix types does not start.
 - **Script modes for PostgreSQL** (the **PostgreSQL:** switch next to the run buttons):
   - **Whole script** (default): the script is sent as one request and runs as one transaction. On an error nothing is applied, so Retry is safe.
@@ -233,7 +236,7 @@ This was not tested live. It is off by default; with it off, the environment edi
 
 **Output**
 
-- Each environment gets a tab with **Messages** and **Results**.
+- Each environment gets a tab with **Messages** and **Results**. A bar under the tab's name shows the environment's type colour; the selected tab's bar is in full colour (blue for an environment without a type).
 - **Results** lists every result set in a tree on the left and shows the chosen one on the right. The tree groups results by script (`#2 02_data.sql`) in Multi-script mode. A single script glued from several files is grouped by its source files (the `-- Folder/….sql` comment lines that deploy-script generators write between them); any other script is grouped by batch (`batch 8 · line 40`). Each result shows its row count. The line above the grid says where it came from: `#2 02_data.sql · batch 8 · Result 1`.
 - The **filter** above the tree finds a database object name or a comment you use as an anchor (for example `Orders`). It looks in each group's name, its SQL text and its messages. The label then shows where it matched: `#5 0005-….sql · SQL, messages`. While you filter, groups that returned no result set (scripts, glued files or batches) are listed too, marked `(no results)`; select one to see its messages. The filter does not search the data in the results. To find a value there, search the run's CSV files in the log folder (**Logs**, bottom right, opens it), for example with Windows search in that folder or `findstr /s /i "Orders" "<log folder>\<run folder>\*.csv"` (or `grep -ri` on macOS and Linux).
 - **Rows in Results** limits the rows shown per grid (default 100). The run log always has every row.
@@ -241,7 +244,7 @@ This was not tested live. It is off by default; with it off, the environment edi
   - **System** (the default) follows Windows' app mode (Settings → Personalisation → Colours): Dark or Light, and follows a change when you come back to Messi; on macOS and Linux it means Light.
   - **Light** and **Dark**: the Windows 11-style Sun Valley theme (`sv-ttk`), light or dark grey.
   - **Slate**: like SSMS — a blue-grey frame (`#1b2a3a`) around near-black windows with content (`#1e1e1e`).
-  - **Custom**: your colours. The first time you pick it, Messi writes Slate's colours into `config.json` under `custom_theme`; change any of them (**Edit config**, save, come back to Messi) — for example `"custom_theme": {"frame_bg": "#0f2b48", "content_bg": "#1e1e1e", "sql_keyword": "#569CD6", ...}`. The main colours: `frame_bg` (the frame, tab strips, bars), `content_bg` (lists), `text_bg` / `text_fg` (editor, Messages, grid cells), `gutter_bg` / `gutter_fg` (line numbers, grid headers), `sql_keyword` / `sql_comment` / `sql_string` / `sql_sysvar`, `match_bg` / `current_bg` / `found_bg` (search), `error_fg`, `protected_fg`, `menu_*`; buttons and fields: `button_bg` / `button_hover_bg` / `button_pressed_bg`, `button_border`, `field_bg` / `field_border`, `accent` (the default button's and the focused field's border, the selected tab's bar); tabs: `tab_bg` / `tab_hover_bg` / `tab_selected_bg`. A role missing from your `custom_theme` (for example one added in a later version) takes Slate's colour. A value that is not `#rrggbb` is ignored with a warning.
+  - **Custom**: your colours. The first time you pick it, Messi writes Slate's colours into `config.json` under `custom_theme`; change any of them (**Edit config**, save, come back to Messi) — for example `"custom_theme": {"frame_bg": "#0f2b48", "content_bg": "#1e1e1e", "sql_keyword": "#569CD6", ...}`. The main colours: `frame_bg` (the frame, tab strips, bars), `content_bg` (lists), `text_bg` / `text_fg` (editor, Messages, grid cells), `gutter_bg` / `gutter_fg` (line numbers, grid headers), `sql_keyword` / `sql_comment` / `sql_string` / `sql_sysvar`, `match_bg` / `current_bg` / `found_bg` (search), `list_selected_bg` / `list_selected_fg` (the selected row in a list), `error_fg`, `protected_fg`, `menu_*`; buttons and fields: `button_bg` / `button_hover_bg` / `button_pressed_bg`, `button_border`, `field_bg` / `field_border`, `accent` (the default button's and the focused field's border, the selected tab's bar); tabs: `tab_bg` / `tab_hover_bg` / `tab_selected_bg`. A role missing from your `custom_theme` (for example one added in a later version) takes Slate's colour. A value that is not `#rrggbb` is ignored with a warning.
   - In every theme buttons and input fields have a visible rounded border (the default button of a question and the field with the cursor in the accent colour), and the selected tab — engine tabs, Messages / Results, result sets — is marked with its own background and an accent bar along its bottom edge.
   - The choice is saved in `config.json` (`"theme": "system" | "light" | "dark" | "slate" | "custom"`) and applies at once. In the dark themes the editor, Messages, grids, highlights, menus, questions and messages are dark too, and on Windows the title bar is dark. A right-click menu keeps a thin light border and greyed items keep Windows' own look: Windows draws those. File dialogs (Open, Save as, Add files, Add folder) are Windows' own.
   - Without the `sv-ttk` package (for example after copying a new version without `pip install -r requirements.txt`) Messi still starts, with the old look; the Theme box is off and the status line says `pip install sv-ttk`.
@@ -290,6 +293,9 @@ Read-only scripts in `samples\` to try the app or demo it:
 - `MS_SQL_Test.sql`, `PostgreSQL_Test.sql`: server name, a message and 1000 rows (to see the "Rows in Results" limit). The PostgreSQL one explains the `-- mesr:` line.
 - `multi-script\MS_SQL\` and `multi-script\PostgreSQL\`: a 3-file package for **Multi-script** (**Add folder…**). Script 2 fails on purpose on one environment, to show the Retry script / Skip script / Skip environment / Abort choice.
 - `multi-script\PostgreSQL-liquibase\`: 4 Liquibase changesets for the PostgreSQL tab (temporary tables only): default attributes (whole), `runInTransaction:false` (statement by statement), and two ⚠ cases — `splitStatements:false` around several statements, and `CREATE INDEX CONCURRENTLY` without `runInTransaction:false` (answer Yes at the warning to see it fail).
+
+## Version
+The version is in the window title and in **ⓘ About** (bottom right). It lives in `version.py`: a feature release bumps the minor number (1.0.0 → 1.1.0), a fix bumps the patch number (1.1.0 → 1.1.1).
 
 ## Manual UI checklist
 

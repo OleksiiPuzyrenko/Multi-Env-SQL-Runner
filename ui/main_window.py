@@ -12,6 +12,7 @@ from tkinter import font as tkfont, ttk
 from ui import messages as messagebox  # themed, same API
 
 from config import (
+    type_colour,
     custom_theme_problems,
     GEOMETRY_RE,
     GRID_ROW_LIMIT_MAX,
@@ -637,7 +638,8 @@ class MainWindow:
         self._run_output = self.outputs[tab.engine]  # results of a run stay on its own tab
         self._run_output.reset(target_names, config.grid_row_limit,
                                scripts[0].batches if len(scripts) == 1 else (),
-                               {s.number: s.text for s in scripts} if len(scripts) > 1 else None)
+                               {s.number: s.text for s in scripts} if len(scripts) > 1 else None,
+                               colours={e.name: type_colour(config, e.type) for e in config.environments})
         self._run_output.set_busy(target_names)
         self._log_error_reported = False
         self._run_log_folder = run_log.folder

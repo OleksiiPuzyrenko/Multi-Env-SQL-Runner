@@ -8,6 +8,7 @@ from ui import messages as messagebox  # themed, same API
 from typing import Callable
 
 from config import (
+    type_colour,
     ENGINES,
     group_engine,
     ConfigError,
@@ -33,16 +34,17 @@ from ui.dialogs import EnvironmentDialog, ask_save_set, ask_string
 import platforms
 from ui.icons import icon_button, load_icon
 from ui.scrolling import keep_min_widths, scrolled_tree
-from ui.theme import on_theme_change
+from ui.env_colours import muted, square
+from ui.theme import current_palette, on_theme_change
 from ui.ssms_import_dialog import choose_servers
 
 CHECKED, UNCHECKED, PARTIAL = "☑", "☐", "◩"
 LOCK = "🔒"
 PLAY = "▶"
-PROTECTED_TAG = "protected"  # rows of environments with 🔒: red, so PROD stands out
+PROTECTED_TAG = "protected"  # rows of environments with 🔒 (no colour of their own: red belongs to the Prod type)
 PROTECTED_COLOR = "#B3261E"
 CHECK_COLUMN = "#1"
-RUN_COLUMN = "#6"
+RUN_COLUMN = "#7"  # displayed columns: check, type, lock, server, user, database, run
 WINDOWS_AUTH_LABEL = "Win.Auth"  # the User column of an environment with Windows authentication
 GROUP_PREFIX = "group::"  # tree iid prefix for folder rows; environment rows use the environment name
 NOT_SAVED = "config.json is invalid: changes are kept in memory only and not saved"
@@ -107,7 +109,7 @@ class EnvPanel(ttk.Frame):
             button.pack(side="left", padx=(0, 4))
 
         columns = (("check", "", 30), ("server", "Server", 120), ("user", "User", 80),
-                   ("database", "Database", 90), ("lock", "", 30), ("run", "", 30))
+                   ("database", "Database", 90), ("lock", "", 30), ("run", "", 30), ("type", "Type", 60))
         tree_box, self.tree = scrolled_tree(self, columns=[c[0] for c in columns], selectmode="browse", height=12)
         # The tab tells the engine, so the first column is the group or the environment's name, no icon.
         self.tree.column("#0", width=150, stretch=False)
@@ -116,9 +118,17 @@ class EnvPanel(ttk.Frame):
             self.tree.heading(col, text=heading)
             self.tree.column(col, width=width, stretch=False,
                              anchor="center" if col in ("check", "lock", "run") else "w")
+        # Type is kept last in the values (their positions stay); shown right after the check box, then 🔒.
+        self.tree.configure(displaycolumns=("check", "type", "lock", "server", "user", "database", "run"))
         keep_min_widths(self.tree)
-        on_theme_change(self.tree, lambda colours: self.tree.tag_configure(PROTECTED_TAG,
-                                                                         foreground=colours["protected_fg"]))
+        self._theme_seen = False
+
+        def theme_changed(colours) -> None:  # the squares are muted for the theme: redrawn after a switch
+            if self._theme_seen:
+                self.refresh()
+            self._theme_seen = True  # the first call comes now, before the list is filled and its set restored
+
+        on_theme_change(self.tree, theme_changed)
         tree_box.pack(fill="both", expand=True)
         self.tree.bind("<Button-1>", self._on_click)
         self.tree.bind("<Double-1>", self._on_double_click)
@@ -297,17 +307,21 @@ class EnvPanel(ttk.Frame):
             if grouped:
                 parent = self.tree.insert(
                     "", "end", iid=group_iid(group), text=group_label(group),
-                    open=group not in config.collapsed_groups, values=(self._group_mark(group), "", "", "", "", PLAY),
+                    open=group not in config.collapsed_groups,
+                    values=(self._group_mark(group), "", "", "", "", PLAY, ""),
                 )
             for env in self.own_environments():
                 if env.group == group:
                     server = f"{env.server}:{env.port}" if env.engine == "postgresql" else env.server
+                    colour = type_colour(config, env.type)
                     self.tree.insert(
                         parent, "end", iid=env.name, text=env.name,
+                        image=square(self, muted(colour, current_palette(self)["content_bg"]) if colour else None),
                         tags=(PROTECTED_TAG,) if env.confirm else (),
                         values=(
                             CHECKED if env.name in self._checked else UNCHECKED,
                             server, user_label(env), env.database, platforms.lock_symbol() if env.confirm else "", PLAY,
+                            env.type,
                         ),
                     )
         keep = [s for s in selected if self.tree.exists(s)]
@@ -407,6 +421,7 @@ class EnvPanel(ttk.Frame):
             default_trust=self.store.config.trust_server_certificate, tester=self._tester,
             groups_by_engine=self._groups_by_engine(), engine=self.engine, credentials=self._credentials(),
             windows_auth=platforms.windows_auth_available(self.store.config),
+            env_types=list(self.store.config.env_types),
         )
         if dialog.result is None:
             return
@@ -431,6 +446,7 @@ class EnvPanel(ttk.Frame):
             default_trust=self.store.config.trust_server_certificate, tester=self._tester,
             groups_by_engine=self._groups_by_engine(), engine=copy.engine, credentials=self._credentials(),
             windows_auth=platforms.windows_auth_available(self.store.config),
+            env_types=list(self.store.config.env_types),
         )
         if dialog.result is None:
             return
@@ -460,6 +476,7 @@ class EnvPanel(ttk.Frame):
             tester=self._tester,
             groups_by_engine=self._groups_by_engine(exclude=iid),
             windows_auth=platforms.windows_auth_available(self.store.config),
+            env_types=list(self.store.config.env_types),
         )
         if dialog.result is None:
             return

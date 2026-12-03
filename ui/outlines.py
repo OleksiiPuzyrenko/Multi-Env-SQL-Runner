@@ -47,6 +47,7 @@ def paint_tab(image: tk.PhotoImage, fill: str, bar: str | None) -> None:
 BUTTON = "Messi.button"
 FIELD = "Messi.field"
 TAB = "Messi.tab"
+TAB_PLAIN = "Messi.tabplain"  # result tabs: no accent bar of its own, each tab shows its environment's colour
 
 # image key -> (painter, fill role, edge or bar role)
 _IMAGES = {
@@ -59,6 +60,7 @@ _IMAGES = {
     "tab": ("tab", "tab_bg", None),
     "tab_hover": ("tab", "tab_hover_bg", None),
     "tab_selected": ("tab", "tab_selected_bg", "accent"),
+    "tab_selected_plain": ("tab", "tab_selected_bg", None),
 }
 # sv-ttk's element -> ours, in the layouts of these styles
 _RENAMES = {"Button.button": BUTTON, "Entry.field": FIELD, "Combobox.field": FIELD, "Spinbox.field": FIELD}
@@ -110,17 +112,18 @@ def _create_elements(style, images: dict[str, tk.PhotoImage]) -> None:
         _create(style, BUTTON, button_states(images), 5)
     if FIELD not in names:
         _create(style, FIELD, field_states(images), 5)
-    if TAB not in names:
-        _create(style, TAB, (images["tab"], [(("selected",), images["tab_selected"]),
-                                             (("active",), images["tab_hover"])]), (4, 4, 4, 3))
+    for name, selected in ((TAB, "tab_selected"), (TAB_PLAIN, "tab_selected_plain")):
+        if name not in names:
+            _create(style, name, (images["tab"], [(("selected",), images[selected]),
+                                                  (("active",), images["tab_hover"])]), (4, 4, 4, 3))
 
 
-def _renamed(layout) -> list:
+def _renamed(layout, tab: str = TAB) -> list:
     out = []
     for name, options in layout:
-        name = TAB if name.endswith(".tab") else _RENAMES.get(name, name)
+        name = tab if name.endswith(".tab") else _RENAMES.get(name, name)
         if "children" in options:
-            options = dict(options, children=_renamed(options["children"]))
+            options = dict(options, children=_renamed(options["children"], tab))
         out.append((name, options))
     return out
 
@@ -141,10 +144,12 @@ def style_outlines(root: tk.Misc, colours: dict) -> None:
         if name.startswith("Closable.") and "mesr_close" not in str(layout):
             continue  # not made in this ttk theme yet (this is TNotebook.Tab's): it is made with TAB later
         if layout:
-            style.layout(name, _renamed(layout))
+            style.layout(name, _renamed(layout, TAB_PLAIN if name.startswith("Closable.") else TAB))
     style.map("TNotebook.Tab", foreground=[("selected", colours["text_fg"]), ("!selected", colours["note_fg"])])
 
 
-def tab_element(widget: tk.Misc) -> str:
-    """The tab element for a notebook layout made now: ours when this ttk theme has it."""
-    return TAB if TAB in ttk.Style(widget._root()).element_names() else "Notebook.tab"
+def tab_element(widget: tk.Misc, plain: bool = False) -> str:
+    """The tab element for a notebook layout made now: ours when this ttk theme has it. `plain`: without the
+    selected tab's accent bar (result tabs draw their own)."""
+    name = TAB_PLAIN if plain else TAB
+    return name if name in ttk.Style(widget._root()).element_names() else "Notebook.tab"

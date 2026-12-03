@@ -35,28 +35,16 @@ class ResultGrid(ttk.Frame):
     def __init__(self, master, event: ResultSetEvent, row_limit: int, total: int | None = None):
         """`total`: the row count of the result when `event` holds only its first rows."""
         super().__init__(master)
-        self._event = event
-        self._shown = event.rows[:row_limit]
-        self._labels = column_labels(event.columns)
-        self.sheet = Sheet(
-            self,
-            data=[[format_cell(v) for v in row] for row in self._shown],
-            headers=list(self._labels),
-            show_top_left=True,
-            default_column_width=120,
-        )
+        # Made once per Results view and refilled by load(): building a tksheet takes 0.3 s and more (it lays
+        # out the whole window while it builds), too slow for each click on another result.
+        self.sheet = Sheet(self, data=[], headers=[], show_top_left=True, default_column_width=120)
         on_theme_change(self.sheet, self._apply_theme)
         # Read-only: no editing, cut, paste, delete or tksheet's own menu; copying is ours (any keyboard layout).
         self.sheet.enable_bindings(
             "single_select", "drag_select", "ctrl_select", "select_all", "column_select", "row_select",
             "column_width_resize", "double_click_column_resize", "arrowkeys", "prior", "next",
         )
-        total = len(event.rows) if total is None else total
-        if total > len(self._shown):
-            note = f"Showing {len(self._shown)} of {total} rows. The full result is in the run log."
-        else:
-            note = f"{total} rows"
-        self.note = ttk.Label(self, text=note, anchor="w")
+        self.note = ttk.Label(self, text="", anchor="w")
         self.sheet.grid(row=0, column=0, sticky="nsew")
         self.note.grid(row=1, column=0, sticky="ew")
         self.rowconfigure(0, weight=1)
@@ -67,6 +55,28 @@ class ResultGrid(ttk.Frame):
             widget.bind(platforms.modifier_binding(), self._on_control_key, add="+")
         for button in platforms.right_buttons():
             self.sheet.MT.bind(button, self._on_right_click, add="+")
+        self.load(event, row_limit, total)
+
+    def load(self, event: ResultSetEvent, row_limit: int, total: int | None = None) -> None:
+        """Show another result set in this grid: its columns, its first `row_limit` rows, no selection, at the top."""
+        self._event = event
+        self._shown = event.rows[:row_limit]
+        self._labels = column_labels(event.columns)
+        self.sheet.deselect("all", redraw=False)
+        self.sheet.set_sheet_data([[format_cell(v) for v in row] for row in self._shown],
+                                  reset_col_positions=True, reset_row_positions=True, redraw=False)
+        self.sheet.headers(list(self._labels), redraw=False)
+        # Back to the top left on the canvases themselves: tksheet's set_xview / set_yview each redraw it all.
+        for canvas in (self.sheet.MT, self.sheet.CH):
+            canvas.xview_moveto(0)
+        for canvas in (self.sheet.MT, self.sheet.RI):
+            canvas.yview_moveto(0)
+        self.sheet.redraw()
+        total = len(event.rows) if total is None else total
+        if total > len(self._shown):
+            self.note.configure(text=f"Showing {len(self._shown)} of {total} rows. The full result is in the run log.")
+        else:
+            self.note.configure(text=f"{total} rows")
 
     def row_count(self) -> int:
         return len(self._shown)
@@ -220,7 +230,12 @@ class ResultsNavigator(ttk.Frame):
         on_theme_change(self.messages_view, lambda colours: style_text(self.messages_view, colours))
         add_copy_menu(self.messages_view)
 
-        self.current_grid: ResultGrid | None = None
+        self._current_grid: ResultGrid | None = None  # the grid while a result is shown, else None
+        # The result to show once the grid is first needed: building it takes 0.3 s and more, so results that
+        # arrive on a tab nobody looks at (a run on several environments) do not build it.
+        self._pending: tuple | None = None
+        self._grid_host.bind("<Map>", lambda e: self._build_pending(), add="+")
+        self._grid: ResultGrid | None = None  # made on the first result, then refilled
         self._font = tkfont.nametofont("TkDefaultFont")
         self._groups: dict[tuple, _GroupState] = {}  # every group that ran, in arrival order
         self._key_of_iid: dict[str, tuple] = {}
@@ -378,8 +393,10 @@ class ResultsNavigator(ttk.Frame):
         self._clear_right()
         if iid in self._leaves:
             event, row_limit, total, caption = self._leaves[iid]
-            self.current_grid = ResultGrid(self._grid_host, event, row_limit, total)
-            self.current_grid.pack(fill="both", expand=True)
+            if self._grid is None and not self._grid_host.winfo_viewable():
+                self._pending = (event, row_limit, total)  # built when shown, or when asked for
+            else:
+                self._place_grid(event, row_limit, total)
         else:
             state = self._groups[self._key_of_iid[iid]]
             self._fill_messages(state)
@@ -401,10 +418,31 @@ class ResultsNavigator(ttk.Frame):
         self.messages_view.insert("end", text if empty else "\n" + text)
         self.messages_view.configure(state="disabled")
 
+    @property
+    def current_grid(self) -> ResultGrid | None:
+        """The grid of the shown result (built now if it was waiting to be shown), else None."""
+        self._build_pending()
+        return self._current_grid
+
+    def _build_pending(self) -> None:
+        if self._pending is not None:
+            event, row_limit, total = self._pending
+            self._pending = None
+            self._place_grid(event, row_limit, total)
+
+    def _place_grid(self, event: ResultSetEvent, row_limit: int, total: int) -> None:
+        if self._grid is None:
+            self._grid = ResultGrid(self._grid_host, event, row_limit, total)
+        else:
+            self._grid.load(event, row_limit, total)
+        self._current_grid = self._grid
+        self._grid.pack(fill="both", expand=True)
+
     def _clear_right(self) -> None:
-        if self.current_grid is not None:
-            self.current_grid.destroy()
-            self.current_grid = None
+        self._pending = None
+        if self._current_grid is not None:
+            self._current_grid.pack_forget()  # kept: refilled for the next result
+            self._current_grid = None
         self.messages_view.pack_forget()
 
     def destroy(self) -> None:

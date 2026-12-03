@@ -7,9 +7,9 @@
   "grid_row_limit": 100,
   "editor_font_size": 10,
   "environments": [
-    {"name": "DEV",  "server": "dev-sql01",  "database": "AppDb", "confirm": false},
-    {"name": "QA",   "server": "qa-sql01",   "database": "AppDb", "confirm": false},
-    {"name": "PROD", "server": "prod-sql01", "database": "AppDb", "confirm": true}
+    {"name": "DEV",  "server": "dev-sql01",  "database": "AppDb", "confirm": false, "type": "Dev"},
+    {"name": "QA",   "server": "qa-sql01",   "database": "AppDb", "confirm": false, "type": "Low"},
+    {"name": "PROD", "server": "prod-sql01", "database": "AppDb", "confirm": true, "type": "Prod"}
   ],
   "sets": {
     "QA-all":   ["DEV", "QA"],
